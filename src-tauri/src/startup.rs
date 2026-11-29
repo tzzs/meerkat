@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::core::{GUID, Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FILETIME};
-use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
+use windows::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW, WIN32_FIND_DATAW};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, IPersistFile, STGM_READ};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
@@ -274,7 +274,7 @@ impl Store {
             NativeEntry::Shortcut { original_path, active_path, .. } => {
                 if enabled {
                     if !original_path.exists() {
-                        fs::rename(active_path, original_path).map_err(map_io)?;
+                        rename_no_replace(active_path, original_path)?;
                     }
                     self.mark_restored(id)?;
                 } else {
@@ -282,7 +282,7 @@ impl Store {
                     self.records.push(record.clone());
                     self.save_records()?;
                     let disabled = disabled_path(original_path);
-                    if let Err(error) = fs::rename(active_path, &disabled).map_err(map_io) {
+                    if let Err(error) = rename_no_replace(active_path, &disabled) {
                         self.rollback_backup(&record.backup.id);
                         return Err(error);
                     }
@@ -852,13 +852,13 @@ fn restore_shortcut(payload: &ShortcutPayload) -> Result<(), StartupErrorCode> {
         if !same {
             return Err(StartupErrorCode::DestinationExists);
         }
-        return fs::rename(&payload.active_path, &payload.original_path).map_err(map_io);
+        return rename_no_replace(&payload.active_path, &payload.original_path);
     }
     let parent = payload.original_path.parent().ok_or(StartupErrorCode::BackupUnavailable)?;
     fs::create_dir_all(parent).map_err(map_io)?;
     let tmp = parent.join(format!(".meerkat-restore-{}.tmp", std::process::id()));
     fs::copy(&payload.stored_path, &tmp).map_err(|_| StartupErrorCode::BackupFailed)?;
-    fs::rename(&tmp, &payload.original_path).map_err(map_io)
+    rename_no_replace(&tmp, &payload.original_path)
 }
 
 fn read_link(path: &Path) -> (Option<String>, String, Option<String>) {
@@ -999,6 +999,16 @@ fn is_meerkat_target(target: &str, own_exe: &Path) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case("meerkat.exe") || name.eq_ignore_ascii_case("pulse.exe"))
 }
 
+fn rename_no_replace(from: &Path, to: &Path) -> Result<(), StartupErrorCode> {
+    let from = wide(&from.to_string_lossy());
+    let to = wide(&to.to_string_lossy());
+    unsafe { MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), MOVEFILE_WRITE_THROUGH) }
+        .map_err(|error| {
+            let code = error.code().0 as u32;
+            map_win32(if code & 0xFFFF_0000 == 0x8007_0000 { code & 0xFFFF } else { code })
+        })
+}
+
 fn disabled_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".disabled");
@@ -1041,6 +1051,7 @@ fn map_win32(code: u32) -> StartupErrorCode {
     match code {
         5 => StartupErrorCode::AccessDenied,
         2 | 3 => StartupErrorCode::NotFound,
+        80 | 183 => StartupErrorCode::DestinationExists,
         _ => StartupErrorCode::Io,
     }
 }
@@ -1136,6 +1147,18 @@ mod tests {
         restore_shortcut(payload).unwrap();
         assert_eq!(fs::read(&original).unwrap(), b"shortcut payload");
         record.backup.restored = true;
+    }
+
+    #[test]
+    fn a_disabled_rename_never_replaces_an_existing_file() {
+        let dir = temp_dir("no-replace");
+        let from = dir.join("App.lnk");
+        let to = dir.join("App.lnk.disabled");
+        fs::write(&from, b"active").unwrap();
+        fs::write(&to, b"somebody else").unwrap();
+        assert_eq!(rename_no_replace(&from, &to), Err(StartupErrorCode::DestinationExists));
+        assert_eq!(fs::read(&from).unwrap(), b"active");
+        assert_eq!(fs::read(&to).unwrap(), b"somebody else");
     }
 
     #[test]
