@@ -109,9 +109,10 @@ Things worth knowing:
   parallel-build race in some MinGW distributions: re-run with `-j 2`.
 - The UI probes in `scripts/*.mjs` talk to the WebView2 debugging port; each file's header says how
   to start the app for it (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`).
-- The app icon is `src-tauri/icons/meerkat.svg`. `python scripts/make_icons.py` (Pillow only) redraws
-  `icon.png`, `icon.ico`, `icon-share.png` and `tray.png` from it at their own sizes, so edit the SVG
-  and re-run the script rather than touching the bitmaps.
+- The app icon is `src-tauri/icons/icon-source.png`: the top-left mark from the logo board,
+  cut out at its native 420×349 with a transparent background. `python scripts/make_icons.py`
+  (Pillow only) redraws `icon.png`, `icon.ico`, `icon-share.png` and `tray.png` from it,
+  shrinking for the smaller sizes and never upscaling past the source.
 
 ### Checks
 
