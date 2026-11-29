@@ -50,6 +50,7 @@ export const fallbackSettings: Settings = {
       { id: "sound", visible: true, sections: [] },
       { id: "bluetooth", visible: true, sections: [] },
       { id: "perf", visible: true, sections: [] },
+      { id: "tools", visible: true, sections: [] },
     ],
   },
   alerts: {
