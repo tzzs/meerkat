@@ -1,82 +1,74 @@
-"""Generate Meerkat app icons (png + ico) without external assets."""
-from PIL import Image, ImageDraw
-import math, os
+"""Generate the Meerkat app icons from the transparent source image.
 
-OUT = os.path.join(os.path.dirname(__file__), "..", "src-tauri", "icons")
-OUT = os.path.abspath(OUT)
-os.makedirs(OUT, exist_ok=True)
+`src-tauri/icons/icon-source.png` is the top-left mark cut out of the logo board at its native
+420x349 size. The cream board was matted out and the antialiased edge colours were cleaned,
+so the file can sit on a light or dark taskbar without a cream rim. It is not upscaled: the
+512px window icon places it in the middle of a transparent square, and every smaller output
+only shrinks it.
 
-BG = (24, 26, 31, 255)
-LINE = (74, 222, 168, 255)
-LINE_ALT = (46, 160, 118, 255)
+    icon.png        512px  the window icon, and what a notification shows
+    icon-share.png  256px  a smaller copy of the mark
+    icon.ico        multi  the shell picks the size it needs from here
+    tray.png         64px  a small copy; the live tray readout is drawn by tray_render
 
+Only Pillow is needed.
 
-def rounded_mask(size, radius):
-    m = Image.new("L", (size, size), 0)
-    d = ImageDraw.Draw(m)
-    d.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=255)
-    return m
+    python scripts/make_icons.py
+"""
+from PIL import Image
+import os
 
-
-def ecg_points(w, h, amp):
-    """ECG-like waveform across the tile, normalised coordinates."""
-    pts = [
-        (0.05, 0.50),
-        (0.20, 0.50),
-        (0.26, 0.38),
-        (0.32, 0.62),
-        (0.38, 0.16),
-        (0.44, 0.84),
-        (0.50, 0.44),
-        (0.56, 0.50),
-        (0.72, 0.50),
-        (0.78, 0.42),
-        (0.84, 0.58),
-        (0.90, 0.50),
-        (0.95, 0.50),
-    ]
-    out = []
-    for x, y in pts:
-        out.append((x * w, h / 2 + (y - 0.5) * amp))
-    return out
+OUT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src-tauri", "icons"))
+SOURCE = os.path.join(OUT, "icon-source.png")
+PAD = 0.06
 
 
-def app_icon(size=512):
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    body = Image.new("RGBA", (size, size), BG)
-    d = ImageDraw.Draw(body)
-    stroke = max(10, size // 26)
-    d.line(ecg_points(size, size, size * 0.62), fill=LINE, width=stroke, joint="curve")
-    for i, (x, y) in enumerate(ecg_points(size, size, size * 0.62)):
-        if i in (4, 5):
-            continue
-        r = stroke / 2
-        d.ellipse([x - r, y - r, x + r, y + r], fill=LINE)
-    mask = rounded_mask(size, int(size * 0.225))
-    img.paste(body, (0, 0), mask)
-    return img
+def draw(source, size):
+    """Fit the source into a square, never larger than its native pixels."""
+    inner = int(round(size * (1 - 2 * PAD)))
+    scale = min(1.0, inner / source.width)
+    width = max(1, int(round(source.width * scale)))
+    height = max(1, int(round(source.height * scale)))
+
+    # Resize premultiplied colour and alpha together. Resizing straight RGBA makes Pillow
+    # average transparent pixels' black RGB into the edge, which shows up as a dark rim.
+    # At 512px the source already fits, so copy it untouched instead of round-tripping its
+    # pixels through a resize that would be a no-op geometrically but not numerically.
+    if scale == 1.0:
+        mark = source.copy()
+    else:
+        mark = source.convert("RGBa").resize((width, height), Image.LANCZOS).convert("RGBA")
+        # The transparent pixels outside the mark carry no colour of their own, and the
+        # resize leaves them black. That black is what the shell sees as a dark edge, so
+        # fill the whole square with the mark's own orange first and let the alpha do the
+        # shaping: a transparent pixel then holds orange, and a half-covered one holds
+        # orange at half strength, which is what an antialiased edge of this mark is.
+        canvas = Image.new("RGBA", (size, size), (248, 165, 60, 0))
+        canvas.alpha_composite(mark, ((size - width) // 2, (size - height) // 2))
+        return canvas
+    icon = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    icon.alpha_composite(mark, ((size - width) // 2, (size - height) // 2))
+    return icon
 
 
-def tray_icon(size=64):
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    stroke = max(2, size // 12)
-    pts = ecg_points(size, size, size * 0.66)
-    d.line(pts, fill=(12, 14, 16, 220), width=stroke + 2, joint="curve")
-    d.line(pts, fill=LINE, width=stroke, joint="curve")
-    return img
+def main():
+    source = Image.open(SOURCE).convert("RGBA")
+    draw(source, 512).save(os.path.join(OUT, "icon.png"))
+    draw(source, 256).save(os.path.join(OUT, "icon-share.png"))
+    draw(source, 64).save(os.path.join(OUT, "tray.png"))
+
+    # The shell picks the nearest entry. These are the sizes a shortcut, a title bar and a
+    # file list actually ask for, and each one is downscaled from the source directly.
+    ico_sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+    frames = [draw(source, edge) for edge, _ in ico_sizes]
+    frames[-1].save(
+        os.path.join(OUT, "icon.ico"),
+        format="ICO",
+        sizes=ico_sizes,
+        append_images=frames[:-1],
+    )
+    print("icons written to", OUT, sorted(os.listdir(OUT)))
 
 
-app = app_icon(1024)
-app.resize((512, 512), Image.LANCZOS).save(os.path.join(OUT, "icon.png"))
-app.resize((256, 256), Image.LANCZOS).save(os.path.join(OUT, "icon-share.png"))
-tray_icon(64).save(os.path.join(OUT, "tray.png"))
-
-ico_sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
-app.save(
-    os.path.join(OUT, "icon.ico"),
-    format="ICO",
-    sizes=ico_sizes,
-    append_images=[app.resize(s, Image.LANCZOS) for s in ico_sizes],
-)
-print("icons written to", OUT, os.listdir(OUT))
+if __name__ == "__main__":
+    main()
