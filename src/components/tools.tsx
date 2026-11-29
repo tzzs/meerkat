@@ -79,6 +79,11 @@ function dateTime(ms: number | null, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(ms);
 }
 
+function dateTimeShort(ms: number | null, locale: string): string {
+  if (ms === null) return "—";
+  return new Intl.DateTimeFormat(locale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(ms);
+}
+
 function StartupSwitch({
   item,
   pending,
@@ -312,8 +317,8 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
                       </span>
                     </td>
                     <td>
-                      <span className="startup-time" title={t(startupModifiedKey(item.modifiedTimeKind))}>
-                        {dateTime(item.modifiedAtMs, units.locale)}
+                      <span className="startup-time" title={`${dateTime(item.modifiedAtMs, units.locale)} · ${t(startupModifiedKey(item.modifiedTimeKind))}`}>
+                        {dateTimeShort(item.modifiedAtMs, units.locale)}
                       </span>
                     </td>
                     <td>
@@ -392,7 +397,9 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
               {t("startup.delete.confirm")}
             </Button>
             <DialogClose>
-              <Button variant="chip">{t("action.cancel")}</Button>
+              <Button variant="chip" autoFocus>
+                {t("action.cancel")}
+              </Button>
             </DialogClose>
           </DialogActions>
         </DialogContent>

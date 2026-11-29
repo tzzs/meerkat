@@ -519,7 +519,10 @@ fn registry_item(
         risks.push(StartupRisk::AffectsAllUsers);
     }
     add_target_risks(&mut risks, file_path.as_deref(), &arguments);
-    let protected = file_path.as_deref().is_some_and(|path| same_path(path, own_exe));
+    if raw.trim_start().starts_with('"') && !raw.trim_start()[1..].contains('"') {
+        risks.push(StartupRisk::AmbiguousCommand);
+    }
+    let protected = file_path.as_deref().is_some_and(|path| is_meerkat_target(path, own_exe));
     if protected {
         risks.push(StartupRisk::UnsupportedEntry);
     }
@@ -574,7 +577,7 @@ fn folder_item(source: StartupSource, path: &Path, enabled: bool, own_exe: &Path
         risks.push(StartupRisk::ShortcutUnreadable);
     }
     add_target_risks(&mut risks, file_path.as_deref(), &arguments);
-    let protected = file_path.as_deref().is_some_and(|path| same_path(path, own_exe));
+    let protected = file_path.as_deref().is_some_and(|path| is_meerkat_target(path, own_exe));
     let modified_at_ms = fs::metadata(path).ok().and_then(|meta| modified_ms(&meta));
     let revision = stable_id(&format!("{source:?}:{}:{}:{}:{}", logical.to_lowercase(), enabled, fs::metadata(path).ok().map(|meta| meta.len()).unwrap_or_default(), modified_at_ms.unwrap_or_default()));
     let mut item = StartupItem {
@@ -655,10 +658,8 @@ fn scan_registry(source: StartupSource) -> Result<Vec<Observation>, StartupError
         entries.push(registry_item(source, name, kind, raw, modified_at_ms, &own_exe));
         index += 1;
     }
-    unsafe { let _ = RegCloseKey(key); }
     Ok(entries)
 }
-
 fn scan_folder(source: StartupSource, folder: &Path) -> Result<Vec<Observation>, StartupErrorCode> {
     let own_exe = std::env::current_exe().unwrap_or_default();
     let mut entries = Vec::new();
@@ -708,7 +709,17 @@ fn startup_folder(source: StartupSource) -> Result<PathBuf, StartupErrorCode> {
     Ok(PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs\Startup"))
 }
 
-fn open_registry(source: StartupSource, write: bool) -> Result<HKEY, StartupErrorCode> {
+struct RegKey(HKEY);
+
+impl Drop for RegKey {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = RegCloseKey(self.0);
+        }
+    }
+}
+
+fn open_registry(source: StartupSource, write: bool) -> Result<RegKey, StartupErrorCode> {
     let (root, view): (HKEY, Option<windows::Win32::System::Registry::REG_SAM_FLAGS>) = match source {
         StartupSource::UserRun => (HKEY_CURRENT_USER, None),
         StartupSource::MachineRun64 => (HKEY_LOCAL_MACHINE, Some(KEY_WOW64_64KEY)),
@@ -723,19 +734,19 @@ fn open_registry(source: StartupSource, write: bool) -> Result<HKEY, StartupErro
     let mut key = HKEY::default();
     let status = unsafe { RegOpenKeyExW(root, PCWSTR(subkey.as_ptr()), None, access, &mut key) };
     if status == ERROR_SUCCESS {
-        Ok(key)
+        Ok(RegKey(key))
     } else {
         Err(map_win32(status.0))
     }
 }
 
-fn registry_value(key: &HKEY, index: u32) -> Result<RegistryRead, StartupErrorCode> {
+fn registry_value(key: &RegKey, index: u32) -> Result<RegistryRead, StartupErrorCode> {
     let mut name = vec![0u16; 32768];
     loop {
         let mut name_len = name.len() as u32;
         let mut kind = 0u32;
         let status = unsafe {
-            RegEnumValueW(*key, index, Some(PWSTR(name.as_mut_ptr())), &mut name_len, None, Some(&mut kind), None, None)
+            RegEnumValueW(key.0, index, Some(PWSTR(name.as_mut_ptr())), &mut name_len, None, Some(&mut kind), None, None)
         };
         if status == ERROR_NO_MORE_ITEMS {
             return Ok(RegistryRead::End);
@@ -756,12 +767,12 @@ fn registry_value(key: &HKEY, index: u32) -> Result<RegistryRead, StartupErrorCo
     }
 }
 
-fn query_value(key: &HKEY, name: &str) -> Result<Option<(RegistryValueKind, String)>, StartupErrorCode> {
+fn query_value(key: &RegKey, name: &str) -> Result<Option<(RegistryValueKind, String)>, StartupErrorCode> {
     let value_name = wide(name);
     for _ in 0..3 {
         let mut kind = REG_VALUE_TYPE::default();
         let mut size = 0u32;
-        let status = unsafe { RegQueryValueExW(*key, PCWSTR(value_name.as_ptr()), None, Some(&mut kind), None, Some(&mut size)) };
+        let status = unsafe { RegQueryValueExW(key.0, PCWSTR(value_name.as_ptr()), None, Some(&mut kind), None, Some(&mut size)) };
         if status == ERROR_FILE_NOT_FOUND {
             return Ok(None);
         }
@@ -775,7 +786,7 @@ fn query_value(key: &HKEY, name: &str) -> Result<Option<(RegistryValueKind, Stri
         };
         let mut bytes = vec![0u8; size as usize];
         let mut written = size;
-        let status = unsafe { RegQueryValueExW(*key, PCWSTR(value_name.as_ptr()), None, Some(&mut kind), Some(bytes.as_mut_ptr()), Some(&mut written)) };
+        let status = unsafe { RegQueryValueExW(key.0, PCWSTR(value_name.as_ptr()), None, Some(&mut kind), Some(bytes.as_mut_ptr()), Some(&mut written)) };
         if status == ERROR_MORE_DATA {
             continue;
         }
@@ -792,38 +803,7 @@ fn query_value(key: &HKEY, name: &str) -> Result<Option<(RegistryValueKind, Stri
 
 fn read_registry_value(source: StartupSource, name: &str) -> Result<(RegistryValueKind, String), StartupErrorCode> {
     let key = open_registry(source, false)?;
-    let value_name = wide(name);
-    let mut kind = REG_VALUE_TYPE::default();
-    let mut size = 0u32;
-    let status = unsafe { RegQueryValueExW(key, PCWSTR(value_name.as_ptr()), None, Some(&mut kind), None, Some(&mut size)) };
-    if status == ERROR_FILE_NOT_FOUND {
-        unsafe { let _ = RegCloseKey(key); }
-        return Err(StartupErrorCode::NotFound);
-    }
-    if status != ERROR_SUCCESS {
-        unsafe { let _ = RegCloseKey(key); }
-        return Err(map_win32(status.0));
-    }
-    let value_kind = match kind {
-        REG_SZ => RegistryValueKind::Sz,
-        REG_EXPAND_SZ => RegistryValueKind::ExpandSz,
-        _ => {
-            unsafe { let _ = RegCloseKey(key); }
-            return Err(StartupErrorCode::Unsupported);
-        }
-    };
-    let mut bytes = vec![0u8; size as usize];
-    let status = unsafe { RegQueryValueExW(key, PCWSTR(value_name.as_ptr()), None, Some(&mut kind), Some(bytes.as_mut_ptr()), Some(&mut size)) };
-    unsafe { let _ = RegCloseKey(key); }
-    if status == ERROR_FILE_NOT_FOUND {
-        return Err(StartupErrorCode::NotFound);
-    }
-    if status != ERROR_SUCCESS {
-        return Err(map_win32(status.0));
-    }
-    let units: Vec<u16> = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
-    let end = units.iter().position(|value| *value == 0).unwrap_or(units.len());
-    Ok((value_kind, String::from_utf16_lossy(&units[..end])))
+    query_value(&key, name)?.ok_or(StartupErrorCode::NotFound)
 }
 
 fn write_registry_value(source: StartupSource, payload: &RegistryPayload) -> Result<(), StartupErrorCode> {
@@ -835,16 +815,14 @@ fn write_registry_value(source: StartupSource, payload: &RegistryPayload) -> Res
         RegistryValueKind::Sz => REG_SZ,
         RegistryValueKind::ExpandSz => REG_EXPAND_SZ,
     };
-    let status = unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), None, kind, Some(&bytes)) };
-    unsafe { let _ = RegCloseKey(key); }
+    let status = unsafe { RegSetValueExW(key.0, PCWSTR(name.as_ptr()), None, kind, Some(&bytes)) };
     if status == ERROR_SUCCESS { Ok(()) } else { Err(map_win32(status.0)) }
 }
 
 fn delete_registry_value(source: StartupSource, name: &str) -> Result<(), StartupErrorCode> {
     let key = open_registry(source, true)?;
     let name = wide(name);
-    let status = unsafe { RegDeleteValueW(key, PCWSTR(name.as_ptr())) };
-    unsafe { let _ = RegCloseKey(key); }
+    let status = unsafe { RegDeleteValueW(key.0, PCWSTR(name.as_ptr())) };
     if status == ERROR_SUCCESS { Ok(()) } else { Err(map_win32(status.0)) }
 }
 
@@ -887,16 +865,28 @@ fn read_link(path: &Path) -> (Option<String>, String, Option<String>) {
     let Some(path) = path.to_str() else { return (None, String::new(), None) };
     let path = wide(path);
     unsafe {
-        let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&GUID::from_u128(0x000214f9_0000_0000_c000_000000000046), None, CLSCTX_ALL) else {
-            return (None, String::new(), None);
+        let link = match CoCreateInstance::<_, IShellLinkW>(&GUID::from_u128(0x00021401_0000_0000_c000_000000000046), None, CLSCTX_ALL) {
+            Ok(link) => link,
+            Err(error) => {
+                crate::diag::warn(format!("startup: shell link could not be created: {error}"));
+                return (None, String::new(), None);
+            }
         };
-        let Ok(file) = link.cast::<IPersistFile>() else { return (None, String::new(), None) };
-        if file.Load(PCWSTR(path.as_ptr()), STGM_READ).is_err() {
+        let file = match link.cast::<IPersistFile>() {
+            Ok(file) => file,
+            Err(error) => {
+                crate::diag::warn(format!("startup: shell link has no file interface: {error}"));
+                return (None, String::new(), None);
+            }
+        };
+        if let Err(error) = file.Load(PCWSTR(path.as_ptr()), STGM_READ) {
+            crate::diag::warn(format!("startup: shell link could not be loaded: {error}"));
             return (None, String::new(), None);
         }
         let mut target_buffer = vec![0u16; 32768];
         let mut find_data: WIN32_FIND_DATAW = std::mem::zeroed();
-        if link.GetPath(&mut target_buffer, &mut find_data, SLGP_RAWPATH.0 as u32).is_err() {
+        if let Err(error) = link.GetPath(&mut target_buffer, &mut find_data, SLGP_RAWPATH.0 as u32) {
+            crate::diag::warn(format!("startup: shell link target could not be read: {error}"));
             return (None, String::new(), None);
         }
         let end = target_buffer.iter().position(|value| *value == 0).unwrap_or(target_buffer.len());
@@ -999,8 +989,14 @@ fn add_target_risks(risks: &mut Vec<StartupRisk>, target: Option<&str>, argument
     }
 }
 
-fn same_path(a: &str, b: &Path) -> bool {
-    !b.as_os_str().is_empty() && a.eq_ignore_ascii_case(&b.to_string_lossy())
+fn is_meerkat_target(target: &str, own_exe: &Path) -> bool {
+    if !own_exe.as_os_str().is_empty() && target.eq_ignore_ascii_case(&own_exe.to_string_lossy()) {
+        return true;
+    }
+    Path::new(target)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("meerkat.exe") || name.eq_ignore_ascii_case("pulse.exe"))
 }
 
 fn disabled_path(path: &Path) -> PathBuf {
@@ -1009,9 +1005,9 @@ fn disabled_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-fn registry_modified_ms(key: &HKEY) -> Option<u64> {
+fn registry_modified_ms(key: &RegKey) -> Option<u64> {
     let mut time: FILETIME = unsafe { std::mem::zeroed() };
-    let status = unsafe { RegQueryInfoKeyW(*key, None, None, None, None, None, None, None, None, None, None, Some(&mut time)) };
+    let status = unsafe { RegQueryInfoKeyW(key.0, None, None, None, None, None, None, None, None, None, None, Some(&mut time)) };
     if status != ERROR_SUCCESS {
         return None;
     }
@@ -1096,6 +1092,15 @@ mod tests {
         let path = std::env::temp_dir().join(format!("meerkat-startup-{label}-{}-{}", std::process::id(), NEXT_BACKUP.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn the_products_own_startup_program_is_recognised_from_any_install_path() {
+        let running = Path::new(r"E:\workspaces\Pulse\src-tauri\target\debug\meerkat.exe");
+        assert!(is_meerkat_target(r"C:\Users\me\AppData\Local\Meerkat\meerkat.exe", running));
+        assert!(is_meerkat_target(r"C:\Program Files\Pulse\pulse.exe", running));
+        assert!(!is_meerkat_target(r"C:\Tools\meerkat.exe.old", running));
+        assert!(!is_meerkat_target(r"C:\Tools\pulsesync.exe", running));
     }
 
     #[test]
