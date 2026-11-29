@@ -470,7 +470,7 @@ export const METRIC_ORDER: MetricKind[] = [
 ];
 
 export const TAB_ORDER = [
-  "overview", "history", "cpu", "memory", "disk", "network", "gpu", "battery", "sound", "bluetooth", "perf",
+  "overview", "history", "cpu", "memory", "disk", "network", "gpu", "battery", "sound", "bluetooth", "perf", "tools",
 ] as const;
 export type TabId = (typeof TAB_ORDER)[number];
 
@@ -727,4 +727,81 @@ export interface PerfStatus {
   sampleCount: number;
   startedAtMs: number | null;
   latest: PerfSample | null;
+}
+
+export type StartupSource =
+  | "userRun"
+  | "machineRun64"
+  | "machineRun32"
+  | "userStartupFolder"
+  | "commonStartupFolder";
+
+export type StartupRisk =
+  | "affectsAllUsers"
+  | "targetMissing"
+  | "targetUnknown"
+  | "networkTarget"
+  | "temporaryLocation"
+  | "scriptTarget"
+  | "ambiguousCommand"
+  | "shortcutUnreadable"
+  | "unsupportedEntry"
+  | "destinationExists";
+
+export type StartupErrorCode =
+  | "accessDenied"
+  | "notFound"
+  | "changed"
+  | "destinationExists"
+  | "backupFailed"
+  | "backupUnavailable"
+  | "protected"
+  | "unsupported"
+  | "io"
+  | "unavailable";
+
+export type StartupModifiedTimeKind = "file" | "registryKey" | "unknown";
+
+export interface StartupItem {
+  id: string;
+  revision: string;
+  name: string;
+  command: string | null;
+  arguments: string;
+  source: StartupSource;
+  location: string;
+  enabled: boolean;
+  modifiedAtMs: number | null;
+  modifiedTimeKind: StartupModifiedTimeKind;
+  filePath: string | null;
+  revealPath: string | null;
+  risks: StartupRisk[];
+  canToggle: boolean;
+  canDelete: boolean;
+  protected: boolean;
+}
+
+export type StartupBackupOperation = "disable" | "delete";
+
+export interface StartupBackup {
+  id: string;
+  itemId: string;
+  name: string;
+  source: StartupSource;
+  command: string | null;
+  location: string;
+  createdAtMs: number;
+  operation: StartupBackupOperation;
+  restored: boolean;
+}
+
+export interface StartupWarning {
+  source: StartupSource | null;
+  code: StartupErrorCode;
+}
+
+export interface StartupSnapshot {
+  items: StartupItem[];
+  backups: StartupBackup[];
+  warnings: StartupWarning[];
 }

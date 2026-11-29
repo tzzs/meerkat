@@ -245,8 +245,8 @@ pub struct Settings {
     pub mcp_enabled: bool,
 }
 
-pub const TAB_IDS: [&str; 11] = [
-    "overview", "history", "cpu", "memory", "disk", "network", "gpu", "battery", "sound", "bluetooth", "perf",
+pub const TAB_IDS: [&str; 12] = [
+    "overview", "history", "cpu", "memory", "disk", "network", "gpu", "battery", "sound", "bluetooth", "perf", "tools",
 ];
 
 /// What the dropdown panel can draw. These are metrics, not tabs: the default used to be built
@@ -655,7 +655,7 @@ mod tests {
         let ids: Vec<&str> = window.tabs.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, TAB_IDS.to_vec(), "the tab list and its defaults may not drift apart");
         for tab in &window.tabs {
-            assert!(!tab.sections.is_empty(), "{} opens with nothing to show", tab.id);
+            assert!(tab.id == "tools" || !tab.sections.is_empty(), "{} opens with nothing to show", tab.id);
         }
     }
 
@@ -759,7 +759,7 @@ mod tests {
         let tabs: Vec<&str> = settings.window.tabs.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(
             tabs,
-            vec!["cpu", "overview", "gpu", "memory", "disk", "network", "battery", "history", "sound", "bluetooth", "perf"],
+            vec!["cpu", "overview", "gpu", "memory", "disk", "network", "battery", "history", "sound", "bluetooth", "perf", "tools"],
             "the user's order, then what is new"
         );
         assert!(!tab(&settings, "gpu").visible, "a hidden tab stays hidden");
@@ -1048,7 +1048,7 @@ mod tests {
         let tabs: Vec<&str> = settings.window.tabs.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(
             tabs,
-            vec!["network", "cpu", "overview", "history", "memory", "disk", "gpu", "battery", "sound", "bluetooth", "perf"],
+            vec!["network", "cpu", "overview", "history", "memory", "disk", "gpu", "battery", "sound", "bluetooth", "perf", "tools"],
         );
         assert!(settings.window.tabs[0].visible, "the first of two repeats wins");
         assert!(!settings.window.tabs[1].visible);

@@ -8,6 +8,7 @@ import "./styles/tailwind.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/window.css";
+import "./styles/tools.css";
 
 // Set before the first render rather than by App, so the page is marked even when App throws.
 document.documentElement.dataset.meerkat = "window";

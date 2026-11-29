@@ -20,6 +20,8 @@ import type {
   RunawayVerdict,
   Settings,
   Snapshot,
+  StartupErrorCode,
+  StartupSnapshot,
   StorageMap,
   SystemEvent,
   WslMemory,
@@ -59,6 +61,31 @@ async function attempt<T>(command: string, args?: Record<string, unknown>): Prom
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T | null> {
   const result = await attempt<T>(command, args);
   return result.ok ? result.value : null;
+}
+
+const STARTUP_ERRORS: readonly StartupErrorCode[] = [
+  "accessDenied",
+  "notFound",
+  "changed",
+  "destinationExists",
+  "backupFailed",
+  "backupUnavailable",
+  "protected",
+  "unsupported",
+  "io",
+  "unavailable",
+];
+
+/** Tauri rejects with the serialized error enum, which may arrive quoted or inside a message. */
+function startupError(error: string): StartupErrorCode {
+  const found = STARTUP_ERRORS.find((code) => error.includes(code));
+  return found ?? "unavailable";
+}
+
+async function startupWrite(command: string, args: Record<string, unknown>): Promise<StartupErrorCode | null> {
+  if (!inTauri) return "unavailable";
+  const result = await attempt<null>(command, args);
+  return result.ok ? null : startupError(result.error);
 }
 
 function fixtureFor<T>(command: string, args?: Record<string, unknown>): Promise<T | null> {
@@ -158,6 +185,12 @@ export const ipc = {
   perfSessions: async () => (await call<PerfSessionSummary[]>("perf_sessions")) ?? [],
   perfReport: (id: string) => call<PerfSession>("perf_report", { id }),
   perfDelete: (id: string) => call("perf_delete", { id }),
+  startupList: () => attempt<StartupSnapshot>("startup_list"),
+  startupSetEnabled: (id: string, enabled: boolean, revision: string) =>
+    startupWrite("startup_set_enabled", { id, enabled, revision }),
+  startupDelete: (id: string, revision: string) => startupWrite("startup_delete", { id, revision }),
+  startupRestore: (backupId: string) => startupWrite("startup_restore", { backupId }),
+  startupReveal: (id: string, revision: string) => startupWrite("startup_reveal", { id, revision }),
   /**
    * Writes a line to Meerkat's own log. Never throws and never reports its own failure through
    * the error path it serves, so a broken bridge cannot turn one error into a loop.

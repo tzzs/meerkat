@@ -48,6 +48,9 @@ share the same live data, and a 30-day history says what happened while you were
   action, quitting an app, is a question the user answers in Meerkat's own window.
 - **Game performance sessions.** Record one app or the foreground window while you play. Read a
   report afterwards with the findings and the fluctuation of every metric.
+- **Tools and startup items.** One Tools tab opens the sound mixer, Bluetooth, performance
+  sessions, and a startup manager. The manager lists HKCU Run, both HKLM Run views, and both
+  Startup folders. It can disable, delete, and restore an entry, with a backup written first.
 
 Nothing is faked: a reading Windows does not give an unprivileged process is shown as unavailable
 instead of as zero. Processes are read from the kernel's own table, so Defender, Windows Update
@@ -82,6 +85,66 @@ rather than passing a chassis sensor off as the processor. GPU temperature comes
 NVIDIA cards.
 
 Sessions are stored in `perf-sessions.json` in the data directory. The newest 30 are kept.
+
+## Tools center and startup items
+
+Open **Tools** in the tab bar, or press Ctrl+0. Its cards lead to the sound mixer, Bluetooth,
+performance sessions, and **Startup items**. Escape or the back arrow returns to the cards.
+
+The startup manager reads these five locations:
+
+| Source | Location |
+|---|---|
+| Current user | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
+| All users, 64-bit view | `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` |
+| All users, 32-bit view | the same key through the WOW64 32-bit view |
+| Current user Startup folder | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` |
+| All users Startup folder | `%ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup` |
+
+Search matches the name, command, arguments, location, or target. The source and state filters
+combine with the search, and Refresh reads every location again.
+
+**Enable and disable.** Disabling a registry value deletes it from Run and keeps its original name,
+type, and text in Meerkat's backup file. The row stays in the list as disabled, and its switch puts
+the exact value back. Disabling a `.lnk` renames it to `.lnk.disabled`; enabling it renames the file
+back. Other files in a Startup folder stay visible and read-only.
+
+**Delete and restore.** Delete asks for confirmation, writes a copy under the data directory, and
+only then removes the entry. The **Deleted backups** card lists those copies. Restore writes the
+original entry back. It refuses to overwrite a different entry that has appeared in the meantime.
+
+Registry modification time is the Run key's last-write time, because Windows does not expose a
+timestamp per value. Risk labels report evidence only: all-users location, a missing or unresolved
+target, a network or temporary path, a script target, an unreadable shortcut, or both `.lnk` and
+`.lnk.disabled` present. Meerkat's own login entry is read-only here; change it in Settings.
+
+All-users entries may need administrator rights. Windows then returns an access error and Meerkat
+shows it without changing anything. Meerkat never elevates itself.
+
+## 工具中心与启动项
+
+打开标签栏里的**工具**，或按 Ctrl+0。卡片分别进入声音混音器、蓝牙、性能会话和**启动项**；按
+Escape 或左上角返回箭头回到卡片。
+
+启动项管理器读取五个位置：当前用户的 HKCU Run、所有用户的 HKLM Run 64 位与 32 位视图、
+当前用户的启动文件夹（`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`）和所有用户的
+启动文件夹（`%ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup`）。
+
+搜索会同时匹配名称、命令、参数、位置和目标路径，来源与状态筛选可以和搜索一起使用。
+
+**禁用与启用。** 禁用注册表项会从 Run 删除该值，并把原始名称、类型和文本写入 Meerkat 的备份
+文件；列表中仍显示这一项为已禁用，开关可以把它原样写回。禁用 `.lnk` 会改名为
+`.lnk.disabled`，启用时再改回来。启动文件夹里的其他文件只显示、不可修改。
+
+**删除与恢复。** 删除前会弹出确认框，先复制到数据目录，成功后才移除原项目。**已删除的备份**
+卡片列出这些副本，可以把原项目写回。如果目标位置之后出现了不同的项目，恢复会拒绝覆盖。
+
+注册表的修改时间显示的是 Run 键的最后写入时间，因为 Windows 不提供每个值的独立时间戳。
+风险提示只报告可以观察到的事实：所有用户位置、目标缺失或无法解析、网络或临时路径、脚本目标、
+快捷方式不可读、`.lnk` 和 `.lnk.disabled` 同时存在。Meerkat 自己的登录项在这里只读，请到设置中修改。
+
+所有用户的启动项可能需要管理员权限。Windows 拒绝时 Meerkat 会显示访问错误，并且不做任何改动；
+Meerkat 不会自行提权。
 
 ## Requirements
 
@@ -140,6 +203,7 @@ User data is in `%APPDATA%\com.tzz.meerkat\`:
 | `perf-sessions.json` | finished game sessions, their samples and their reports, newest 30 kept |
 | `rules.json` | how an app should run (efficiency mode, priority, muted alerts) |
 | `audio-volumes.json` | remembered per-app volumes |
+| `startup-backups.json` | original startup values and copies kept for restore, under `startup/backups/` |
 | `logs/meerkat.log` | diagnostics (rotated at 512 KiB); the last lines are in Settings → About → Copy report |
 
 A folder left by the build that was called Pulse (`com.tzz.pulse`) is adopted on the first launch
@@ -151,7 +215,8 @@ Source layout:
 - `src-tauri/src` — `metrics/` (sampler, `ntproc` (the kernel's process table), `grouping`
   (processes → apps), `services`, `projects`, PDH counters, GPU, battery, network), `history`
   (the machine), `apphistory` (per app, SQLite), `daily`, `events` (Windows' event log), `rules`
-  + `control` (how an app runs), `alerts`, `settings`, `audio` (Core Audio), `tray*` / `menu`
+  + `control` (how an app runs), `alerts`, `settings`, `startup` (startup items and their backups),
+  `audio` (Core Audio), `tray*` / `menu`
   (notification-area icons and the panel), `quit` (what may be closed and how), `toast`, `mcp`,
   `i18n`, `diag`, `ipc`.
 - `src` — `App.tsx` (window), `panel/` (tray panel), `components/`, `lib/` (store, IPC, pure

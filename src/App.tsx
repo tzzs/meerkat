@@ -17,6 +17,7 @@ import { BluetoothTab } from "./components/bluetooth";
 import { AppDetailSheet } from "./components/app-detail";
 import { HistoryTab } from "./components/history";
 import { PerfTab } from "./components/perf";
+import { StartupManager, ToolsTab } from "./components/tools";
 
 /** The hue each tab wears in the bar's dot and, when it is on screen, its fill. */
 const TAB_TONE: Record<string, string> = {
@@ -31,6 +32,7 @@ const TAB_TONE: Record<string, string> = {
   sound: "var(--m-gpu)",
   bluetooth: "var(--m-network)",
   perf: "var(--m-gpu)",
+  tools: "var(--accent)",
 };
 
 /** `?tab=` lets a probe open the window on a given tab; it outranks the setting. */
@@ -51,6 +53,7 @@ export default function App() {
   latest.current = snapshot;
   const [search, setSearch] = useState("");
   const [page, setPage] = useState<null | "general" | "layout" | "about">(null);
+  const [toolPage, setToolPage] = useState<null | "startup">(null);
   const [maximized, setMaximized] = useState(false);
 
   // The window has no frame, so its own buttons have to show the real state.
@@ -88,6 +91,7 @@ export default function App() {
     () =>
       subscribe(() =>
         listenNavigate((destination) => {
+          setToolPage(null);
           if (destination === "settings") setPage("general");
           // The tray panel's app rows open that app's detail here.
           else if (destination.startsWith("app:")) {
@@ -117,6 +121,7 @@ export default function App() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
         setPage(null);
+        setToolPage(null);
         setTab("memory");
         window.setTimeout(() => document.querySelector<HTMLInputElement>(".titlebar .find")?.focus(), 30);
       }
@@ -125,20 +130,32 @@ export default function App() {
         // handled, and it should not also drop out of Settings. The quit dialog is one of
         // those, but its request is cleared before the key reaches here, so it is named too.
         if (event.defaultPrevented || pendingQuit) return;
+        if (toolPage) {
+          setToolPage(null);
+          return;
+        }
         if (page) setPage(null);
       }
       if (event.ctrlKey || event.metaKey) {
+        if (event.key === "0" && shownIds.includes("tools")) {
+          event.preventDefault();
+          setPage(null);
+          setToolPage(null);
+          setTab("tools");
+          return;
+        }
         const target = tabForShortcut(event.key, shownIds);
         if (target) {
           event.preventDefault();
           setPage(null);
+          setToolPage(null);
           setTab(target);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [shownKey, page, pendingQuit]);
+  }, [shownKey, page, pendingQuit, toolPage]);
 
   useEffect(() => {
     // Being left on a tab that the hardware just stopped justifying looks like a broken window.
@@ -169,6 +186,7 @@ export default function App() {
       value={page ? "" : tab}
       onValueChange={(next: string) => {
         setPage(null);
+        setToolPage(null);
         setTab(next as TabId);
       }}
     >
@@ -199,6 +217,7 @@ export default function App() {
             setSearch(e.target.value);
             if (e.target.value) {
               setPage(null);
+              setToolPage(null);
               setTab("memory");
             }
           }}
@@ -207,7 +226,10 @@ export default function App() {
           <Button
             variant="tool"
             aria-label={t("action.arrange")}
-            onClick={() => setPage(page === "layout" ? null : "layout")}
+            onClick={() => {
+              setToolPage(null);
+              setPage(page === "layout" ? null : "layout");
+            }}
           >
             ▦
           </Button>
@@ -216,7 +238,10 @@ export default function App() {
           <Button
             variant="tool"
             aria-label={t("action.settings")}
-            onClick={() => setPage(page === "general" ? null : "general")}
+            onClick={() => {
+              setToolPage(null);
+              setPage(page === "general" ? null : "general");
+            }}
           >
             ⚙
           </Button>
@@ -262,7 +287,7 @@ export default function App() {
               </TabsTrigger>
             );
             // Ctrl+1 to Ctrl+8 pick the tab at that place in the bar, so the bar says which.
-            const hint = shortcutHint(index);
+            const hint = x.id === "tools" ? "Ctrl+0" : shortcutHint(index);
             // The tooltip goes on a wrapper, not on the tab: both write `data-state` onto the
             // element they own, and the tooltip's "closed" would replace the tab's "active".
             return hint ? (
@@ -316,6 +341,18 @@ export default function App() {
             </TabsContent>
             <TabsContent value="perf">
               <PerfTab />
+            </TabsContent>
+            <TabsContent value="tools">
+              {toolPage === "startup" ? (
+                <StartupManager onBack={() => setToolPage(null)} />
+              ) : (
+                <ToolsTab
+                  onOpenTool={(tool) => {
+                    if (tool === "startup") setToolPage("startup");
+                    else setTab(tool);
+                  }}
+                />
+              )}
             </TabsContent>
           </>
         )}

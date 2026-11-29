@@ -37,6 +37,8 @@ pub struct AppState {
     pub watchdog: Mutex<crate::watchdog::Watchdog>,
     /// Performance sessions: one recording at a time, and the reports of finished ones.
     pub perf: Mutex<crate::perf::Store>,
+    /// Startup entries and their recoverable backups. One lock serializes every mutation.
+    pub startup: Mutex<crate::startup::Store>,
     /// The last event-log reading, when it was taken and how far back it reached.
     pub events: Mutex<Option<(std::time::Instant, u64, Vec<crate::events::SystemEvent>)>>,
     pub watcher: Mutex<Watcher>,

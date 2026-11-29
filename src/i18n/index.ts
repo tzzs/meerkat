@@ -105,6 +105,7 @@ export const TAB_LABEL: Record<string, Key> = {
   sound: "tab.sound",
   bluetooth: "tab.bluetooth",
   perf: "tab.perf",
+  tools: "tab.tools",
 };
 
 export type Translate = (key: Key, params?: Params) => string;
