@@ -123,6 +123,7 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
   const [deleteItem, setDeleteItem] = useState<StartupItem | null>(null);
   const [restoreBackup, setRestoreBackup] = useState<StartupBackup | null>(null);
   const sequence = useRef(0);
+  const mutationBusy = useRef(false);
 
   const load = useCallback(async () => {
     const seq = ++sequence.current;
@@ -155,11 +156,14 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
   };
 
   const run = async (id: string, action: () => Promise<StartupErrorCode | null>) => {
+    if (mutationBusy.current) return;
+    mutationBusy.current = true;
     setPendingId(id);
     setActionError(null);
     const error = await action();
     if (error) setActionError(t(startupErrorKey(error)));
     await load();
+    mutationBusy.current = false;
     setPendingId(null);
   };
 
