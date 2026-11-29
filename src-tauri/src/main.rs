@@ -26,6 +26,7 @@ mod perf;
 mod quit;
 mod rules;
 mod settings;
+mod startup;
 mod stormap;
 mod toast;
 mod tray;
@@ -127,6 +128,11 @@ fn run() -> tauri::Result<()> {
             ipc::perf_sessions,
             ipc::perf_report,
             ipc::perf_delete,
+            startup::startup_list,
+            startup::startup_set_enabled,
+            startup::startup_delete,
+            startup::startup_restore,
+            startup::startup_reveal,
             stormap::storage_map_scan,
             stormap::storage_map_cancel
         ])
@@ -193,6 +199,7 @@ fn run() -> tauri::Result<()> {
                 rules: Mutex::new(rules::Rules::open(&app_data)),
                 watchdog: Mutex::new(watchdog::Watchdog::new()),
                 perf: Mutex::new(perf::Store::open(&app_data)),
+                startup: Mutex::new(startup::Store::open(&app_data)),
                 events: Mutex::new(None),
                 tray: Mutex::new(TrayManager::new()),
                 main_visible: AtomicBool::new(false),
