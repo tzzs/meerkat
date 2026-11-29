@@ -16,7 +16,7 @@ export const TAB_SECTIONS: Readonly<Record<string, readonly string[]>> = {
   memory: ["breakdown", "history", "apps"],
   disk: ["volumes", "storageMap", "history", "apps"],
   network: ["adapters", "history", "connections"],
-  gpu: ["apps", "history"],
+  gpu: ["adapters", "apps", "history"],
   battery: ["power", "history"],
   sound: ["output", "apps", "input"],
   bluetooth: ["devices"],

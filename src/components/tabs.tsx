@@ -12,6 +12,16 @@ import {
 } from "../lib/format";
 import { appLabel, forLists } from "../lib/apps";
 import { CPU_AVERAGE_SAMPLES, useCpuAverage } from "../lib/cpu-average";
+import {
+  busiestAdapter,
+  gpuApps,
+  GPU_HOT_CELSIUS,
+  isIntegrated,
+  thermalAdapter,
+  vramAdapter,
+  vramRatio,
+  type GpuAppRow,
+} from "../lib/gpu";
 import { ipc, listenEvent } from "../lib/ipc";
 import { formatHourLabel, iconPathForKey, rankingByHour, type RankingMetric } from "../lib/ranking";
 import { buildSeries, formatAxisTime, formatHistoryValue, historyCeiling, historyUnit } from "../lib/series";
@@ -20,7 +30,7 @@ import { sectionShown, visibleSections } from "../lib/sections";
 import { squarify } from "../lib/storage";
 import { subscribe } from "../lib/subscribe";
 import { useStore } from "../lib/store";
-import type { AppInfo, DailyTotal, HistoryPoint, Insight, MetricKind, RankedApp, RankingRow, RunawayReason, RunawayVerdict, StorageMap, StorageMapProgress } from "../lib/types";
+import type { AppInfo, DailyTotal, GpuAdapter, HistoryPoint, Insight, MetricKind, RankedApp, RankingRow, RunawayReason, RunawayVerdict, StorageMap, StorageMapProgress } from "../lib/types";
 import { capacityTrend, sumDays } from "../lib/totals";
 import { portMatches, portRows } from "../lib/ports";
 import { useLoaded } from "../lib/use-loaded";
@@ -1090,96 +1100,281 @@ function PortsCard() {
   );
 }
 
+/**
+ * The GPU tab. A graphics card is watched for three things, how busy it is, how much of its
+ * memory is taken, and how hot it runs. Those are the three cards at the top, in that order.
+ * The rest answers the two questions those raise: which chip did that (a machine with more
+ * than one), and who is doing it.
+ */
 export function GpuTab() {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "gpu");
   const [range, setRange] = useTabState("gpu", "range", 3600);
   if (!snapshot) return <Missing />;
   const g = snapshot.gpu;
-  const appFor = (pid: number) => snapshot.apps.find((a) => a.pids.includes(pid));
+  const load = busiestAdapter(g.adapters);
+  const vram = vramAdapter(g.adapters);
+  const thermal = thermalAdapter(g.adapters);
+  // A name on a card is only worth printing when there is more than one chip to tell apart.
+  const several = g.adapters.length > 1;
+  const rows = gpuApps(g.perProcess, snapshot.apps, (pid) => t("label.pidName", { pid }));
 
   return (
     <div className="stack">
-      <div className="hero-row">
+      <div className="gpu-row">
         <Card className="hero" tone={TONE.gpu} title={t("gpu.title")}>
           <div className="hero-figure">
             <Tween className="huge num" value={g.totalPercent} format={(n) => formatPercent(n, units.locale)} />
-            <span className="faint">{t("label.adapters", { count: g.adapters.length })}</span>
+            {load && (
+              <span className="faint gpu-caption">
+                {load.name}
+                {several ? ` · ${t("gpu.busiest")}` : ""}
+              </span>
+            )}
           </div>
           <Chart values={g.history} ceiling={100} color={TONE.gpu} height={80} />
           <AvailabilityNote state={g.availability} t={t} />
         </Card>
-        <Card title={t("label.dedicated")} tone={TONE.gpu}>
-          {g.adapters.map((adapter) => (
-            <div key={adapter.index} className="adapter">
-              <strong>{adapter.name}</strong>
-              <div className="legend">
-                <span>
-                  {adapter.dedicatedUsedBytes && adapter.dedicatedTotalBytes
-                    ? `${formatBytes(adapter.dedicatedUsedBytes, units)} / ${formatBytes(adapter.dedicatedTotalBytes, units)}`
-                    : // NVIDIA leaves DXGI's CurrentUsage at zero, so an unreported figure
-                      // shows as unavailable rather than as a confident 0.
-                      `${t("state.unavailable")} / ${adapter.dedicatedTotalBytes ? formatBytes(adapter.dedicatedTotalBytes, units) : "—"}`}
-                </span>
-                {adapter.sharedUsedBytes ? <span>{t("label.shared")} {formatBytes(adapter.sharedUsedBytes, units)}</span> : null}
-              </div>
-              {adapter.dedicatedTotalBytes ? (
-                <Meter ratio={(adapter.dedicatedUsedBytes ?? 0) / adapter.dedicatedTotalBytes} color={TONE.gpu} />
-              ) : null}
-              {adapter.temperatureC === null && adapter.fanPercent === null && adapter.powerWatts === null ? (
-                // Silence reads as a missing feature; this says which numbers the hardware
-                // does not report and why, rather than showing nothing at all.
-                <p className="hint faint">{t("gpu.noSensors")}</p>
-              ) : (
-                <div className="legend">
-                  {adapter.temperatureC !== null && (
-                    <span>{t("metric.temperature")} {formatTemp(adapter.temperatureC, units)}</span>
-                  )}
-                  {adapter.fanPercent !== null && (
-                    <span>
-                      {adapter.fanPercent > 0
-                        ? `${t("label.fan")} ${Math.round(adapter.fanPercent)}%`
-                        : t("label.fanStopped")}
-                    </span>
-                  )}
-                  {adapter.powerWatts !== null && <span>{t("label.powerDraw")} {adapter.powerWatts.toFixed(1)} W</span>}
-                </div>
-              )}
-            </div>
-          ))}
-        </Card>
+
+        <GpuVramCard
+          vram={vram}
+          several={several}
+          load={load}
+          integratedOnly={g.adapters.length > 0 && g.adapters.every(isIntegrated)}
+        />
+
+        <GpuThermalCard
+          adapter={thermal}
+          hasAdapters={g.adapters.length > 0}
+          caption={several && thermal !== load ? thermal?.name : undefined}
+        />
       </div>
 
       <Sections
         order={order}
         parts={{
-          apps: (
-            <Card title={t("overview.topApps")}>
-              <div className="rows">
-                {g.perProcess.slice(0, 20).map((row) => {
-                  const owner = appFor(row.pid);
-                  const name = owner?.name?.trim() || t("label.pidName", { pid: row.pid });
-                  return (
-                    <div key={row.pid} className="row">
-                      <AppIcon name={name} seed={String(row.pid)} exePath={owner?.exePath || undefined} />
-                      <div className="row-main">
-                        <span className="row-name">{name}</span>
-                        <span className="row-sub faint">{owner ? `${t("metric.gpu")} · ${row.pid}` : "—"}</span>
-                      </div>
-                      <span className="row-value num">{formatPercent(row.percent, units.locale, 1)}</span>
-                    </div>
-                  );
-                })}
-                {g.perProcess.length === 0 && <p className="empty">{t("state.noData")}</p>}
-              </div>
-            </Card>
-          ),
-          history: (
-            <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "gpu", tone: TONE.gpu }]} />
-          ),
+          adapters: <GpuAdapterTable adapters={g.adapters} />,
+          apps: <GpuAppsCard rows={rows} />,
+          history: <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "gpu", tone: TONE.gpu }]} />,
         }}
       />
     </div>
+  );
+}
+
+/**
+ * The card's own video memory. An unreported figure is a dash, not 0%: NVIDIA's DXGI counters
+ * report zero usage whether the driver read it or not, and NVML is what makes the real number
+ * available. A machine with only an integrated chip has no pool of its own to show.
+ */
+function GpuVramCard({
+  vram,
+  several,
+  load,
+  integratedOnly,
+}: {
+  vram: GpuAdapter | null;
+  several: boolean;
+  load: GpuAdapter | null;
+  integratedOnly: boolean;
+}) {
+  const { units, t } = useStore();
+  if (!vram) {
+    return (
+      <Card tone={TONE.gpu} title={t("gpu.vram")}>
+        <p className="hint faint">{integratedOnly ? t("gpu.integratedVram") : t("state.noData")}</p>
+      </Card>
+    );
+  }
+  const used = vram.dedicatedUsedBytes;
+  const measured = used !== null;
+  const ratio = vramRatio(vram);
+  const total = vram.dedicatedTotalBytes ?? 0;
+  return (
+    <Card tone={TONE.gpu} title={t("gpu.vram")}>
+      <div className="hero-figure">
+        <Tween className="huge num" style={{ fontSize: 30 }} value={used} format={(n) => formatBytes(n, units)} />
+        <span className="faint gpu-caption">{t("label.ofTotal", { total: formatBytes(total, units) })}</span>
+      </div>
+      {measured && <Meter ratio={ratio} color={TONE.gpu} />}
+      <div className="legend">
+        <span>{measured ? formatPercent(ratio * 100, units.locale) : "—"}</span>
+        {measured && <span>{t("gpu.free", { value: formatBytes(Math.max(0, total - used), units) })}</span>}
+        {vram.sharedUsedBytes ? (
+          <span>
+            {t("label.shared")} {formatBytes(vram.sharedUsedBytes, units)}
+          </span>
+        ) : null}
+      </div>
+      {several && vram !== load && <p className="hint faint">{vram.name}</p>}
+    </Card>
+  );
+}
+
+/**
+ * Temperature, fan and live power, which only the vendor library reports (NVML, so NVIDIA
+ * cards). Silence would read as nothing to see, so a card that reports none of them says why
+ * instead of showing three dashes.
+ */
+function GpuThermalCard({
+  adapter,
+  hasAdapters,
+  caption,
+}: {
+  adapter: GpuAdapter | null;
+  /** Whether there is a chip at all, which is what tells "not reported" from "nothing here". */
+  hasAdapters: boolean;
+  caption?: string;
+}) {
+  const { units, t } = useStore();
+  const celsius = adapter?.temperatureC ?? null;
+  const hot = celsius !== null && celsius >= GPU_HOT_CELSIUS;
+  const heatColor = celsius === null ? undefined : hot ? "var(--m-danger)" : TONE.temperature;
+  const hasSensor =
+    adapter !== null &&
+    (adapter.temperatureC !== null || adapter.fanPercent !== null || adapter.powerWatts !== null);
+  return (
+    <Card tone={TONE.gpu} title={t("metric.temperature")}>
+      {!hasSensor ? (
+        <p className="hint faint">{hasAdapters ? t("gpu.noSensors") : t("state.noData")}</p>
+      ) : (
+        <>
+          <div className="hero-figure">
+            <Tween
+              className="huge num"
+              style={{ fontSize: 30, color: heatColor }}
+              value={celsius}
+              format={(n) => formatTemp(n, units)}
+            />
+            {celsius !== null && <Pill tone={hot ? "danger" : "faint"}>{t(hot ? "gpu.hot" : "gpu.normal")}</Pill>}
+          </div>
+          {/* The same 0-110 scale the Temperature tab draws its sensors on, so one card's
+              bar can be read against the other's. */}
+          {celsius !== null && <Meter ratio={celsius / 110} color={heatColor ?? TONE.temperature} />}
+          <div className="legend">
+            {adapter?.fanPercent !== null && adapter?.fanPercent !== undefined && (
+              <span>
+                {adapter.fanPercent > 0
+                  ? `${t("label.fan")} ${Math.round(adapter.fanPercent)}%`
+                  : t("label.fanStopped")}
+              </span>
+            )}
+            {adapter?.powerWatts !== null && adapter?.powerWatts !== undefined && (
+              <span>
+                {t("label.powerDraw")} {adapter.powerWatts.toFixed(0)} W
+              </span>
+            )}
+          </div>
+          {caption && <p className="hint faint">{caption}</p>}
+        </>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Every chip with its own load, so a hybrid machine's two adapters are readable against each
+ * other. One adapter is not a comparison, and the cards above already carry its figures.
+ */
+function GpuAdapterTable({ adapters }: { adapters: GpuAdapter[] }) {
+  const { units, t } = useStore();
+  if (adapters.length < 2) return null;
+  return (
+    <Card title={t("section.gpu.adapters")} tone={TONE.gpu}>
+      <div className="breakdown" role="table" aria-label={t("section.gpu.adapters")}>
+        <div className="gpu-adapter-row gpu-adapter-head" role="row">
+          <span role="columnheader" />
+          <span className="stat-label" role="columnheader">{t("gpu.colLoad")}</span>
+          <span className="stat-label" role="columnheader">{t("gpu.vram")}</span>
+          <span className="stat-label" role="columnheader">{t("gpu.colTemp")}</span>
+          <span className="stat-label" role="columnheader">{t("label.fan")}</span>
+          <span className="stat-label" role="columnheader">{t("gpu.colPower")}</span>
+        </div>
+        {adapters.map((adapter) => {
+          const hot = adapter.temperatureC !== null && adapter.temperatureC >= GPU_HOT_CELSIUS;
+          return (
+            <div key={adapter.index} className="gpu-adapter-row" role="row">
+              <span className="break-label truncate" title={adapter.name} role="cell">
+                {adapter.name}
+              </span>
+              <div className="flex items-center gap-2" role="cell">
+                <div className="flex-1">
+                  <Meter ratio={(adapter.utilizationPercent ?? 0) / 100} color={TONE.gpu} />
+                </div>
+                <span className="num w-11">
+                  {adapter.utilizationPercent === null
+                    ? "—"
+                    : formatPercent(adapter.utilizationPercent, units.locale)}
+                </span>
+              </div>
+              <span className="num whitespace-nowrap" role="cell">
+                {isIntegrated(adapter)
+                  ? // A reserved slice of system RAM is not a card's memory, and "0 B / 128 MB"
+                    // would read as one that is empty.
+                    t("gpu.sharedVram")
+                  : adapter.dedicatedTotalBytes
+                    ? `${adapter.dedicatedUsedBytes === null ? "—" : formatBytes(adapter.dedicatedUsedBytes, units)} / ${formatBytes(adapter.dedicatedTotalBytes, units)}`
+                    : "—"}
+              </span>
+              <span className="num" role="cell" style={hot ? { color: "var(--m-danger)" } : undefined}>
+                {adapter.temperatureC === null ? "—" : formatTemp(adapter.temperatureC, units)}
+              </span>
+              <span className="num faint" role="cell">
+                {adapter.fanPercent === null ? "—" : `${Math.round(adapter.fanPercent)}%`}
+              </span>
+              <span className="num faint" role="cell">
+                {adapter.powerWatts === null ? "—" : `${adapter.powerWatts.toFixed(0)} W`}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+/** Who is using the GPU, by application. A row opens the app the way every other list does. */
+function GpuAppsCard({ rows }: { rows: GpuAppRow[] }) {
+  const { units, openDetail, t } = useStore();
+  const peak = Math.max(1, ...rows.map((row) => row.percent));
+  return (
+    <Card title={t("overview.topApps")}>
+      <div className="rows">
+        {rows.slice(0, 12).map((row) => {
+          const open = () => {
+            if (row.app) openDetail(row.app.key);
+          };
+          return (
+            <div
+              key={row.key}
+              className={`row ${row.app ? "clickable" : ""}`}
+              role={row.app ? "button" : undefined}
+              tabIndex={row.app ? 0 : undefined}
+              onClick={open}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  open();
+                }
+              }}
+            >
+              <AppIcon name={row.name} seed={row.key} exePath={row.exePath || undefined} />
+              <div className="row-main">
+                <span className="row-name">{row.name}</span>
+                {row.processes > 1 && (
+                  <span className="row-sub faint">{t("gpu.processes", { count: row.processes })}</span>
+                )}
+              </div>
+              <div className="row-meter">
+                <Meter ratio={row.percent / peak} color={TONE.gpu} />
+              </div>
+              <span className="row-value num">{formatPercent(row.percent, units.locale, 1)}</span>
+            </div>
+          );
+        })}
+        {rows.length === 0 && <p className="empty">{t("state.noData")}</p>}
+      </div>
+    </Card>
   );
 }
 

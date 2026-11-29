@@ -491,6 +491,53 @@
   padding: 6px 0;
 }
 
+/* ---------- graphics ---------- */
+
+/* The three readings a graphics card is watched for, in the order they get asked: how busy,
+   how full, how hot. The load card keeps the widest column because it carries the chart. */
+.gpu-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-3);
+  align-items: stretch;
+}
+.gpu-row > * {
+  min-width: 0;
+}
+/* Under this width three readings side by side squeeze the figures into a 200px column, so
+   the load card takes the first row and the other two share the second. */
+@media (max-width: 1040px) {
+  .gpu-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .gpu-row > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+/* Which chip a reading belongs to: small, beside the figure. */
+.gpu-caption {
+  font-size: 11px;
+}
+
+/* One adapter per line: its name, its load with the meter, then the figures only the vendor
+   library reports. The fixed columns are what lets two chips be read against each other. */
+.gpu-adapter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 1.5fr) 148px 62px 52px 58px;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.gpu-adapter-row .num {
+  text-align: right;
+  font-size: 12px;
+}
+.gpu-adapter-head {
+  padding-bottom: 2px;
+}
+.gpu-adapter-head > span {
+  text-align: right;
+}
+
 /* ---------- storage map ---------- */
 
 .storage-map-card {

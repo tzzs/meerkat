@@ -340,7 +340,7 @@ fn spawn_sampler(app: AppHandle) {
         .spawn(move || {
             let state = app.state::<AppState>();
             let _ = state.app.set(app.clone());
-            let toaster = toast::Toaster::start(app.clone());
+            let toaster = toast::Toaster::start(app.clone(), &state.data_dir);
             // WinRT's battery report is read on this thread, and WinRT needs COM.
             if let Err(error) = audio::init_com() {
                 diag::warn(format!("sampler COM: {error}"));

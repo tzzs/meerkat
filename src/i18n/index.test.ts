@@ -9,8 +9,8 @@ describe("plurals", () => {
 
   // Every plural used to come out as an empty string.
   it("chooses the English form by count", () => {
-    expect(t("label.adapters", { count: 1 })).toBe("1 adapter");
-    expect(t("label.adapters", { count: 3 })).toBe("3 adapters");
+    expect(t("gpu.processes", { count: 1 })).toBe("1 process");
+    expect(t("gpu.processes", { count: 3 })).toBe("3 processes");
     expect(t("time.minutesAgo", { count: 4 })).toBe("4 minutes ago");
   });
 
