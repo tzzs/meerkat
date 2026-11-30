@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.0](https://github.com/tzzs/meerkat/compare/meerkat-v0.2.0...meerkat-v0.3.0) (2026-11-30)
+
+
+### Features
+
+* add tools center and safe startup item manager ([#18](https://github.com/tzzs/meerkat/issues/18)) ([efb826b](https://github.com/tzzs/meerkat/commit/efb826b9b6bbda6a8ae4f71dd1c59095a22c3932))
+* make GPU readings clearer and toast icons current ([#16](https://github.com/tzzs/meerkat/issues/16)) ([6dccd46](https://github.com/tzzs/meerkat/commit/6dccd46c5a37c2f19c4818d47cd29517f683f0fc))
+* make the meerkat mark the app icon ([9a681f2](https://github.com/tzzs/meerkat/commit/9a681f2a53267396c3823c017b6869904dc4af1c))
+* make the meerkat mark the app icon ([9160c42](https://github.com/tzzs/meerkat/commit/9160c4244f98643e851fbe8b5080b23aaf3a0aaa))
+* make the meerkat mark the app icon ([a89d503](https://github.com/tzzs/meerkat/commit/a89d5036496f5841b989e9b77375e71181618422))
+* **perf:** redesign the monitoring console ([#9](https://github.com/tzzs/meerkat/issues/9)) ([8dfc894](https://github.com/tzzs/meerkat/commit/8dfc89497198ff547ad116a763059e545cbc0259))
+
+
+### Bug Fixes
+
+* **history:** make the review timeline readable, and its selection escapable ([#15](https://github.com/tzzs/meerkat/issues/15)) ([9ef67ba](https://github.com/tzzs/meerkat/commit/9ef67ba253b0e76ede6d632814cc136300b5581b))
+* **styles:** draw the hairlines the palette rename stranded ([#11](https://github.com/tzzs/meerkat/issues/11)) ([0be7b82](https://github.com/tzzs/meerkat/commit/0be7b826598587e2f64d9ef5ee4f8e0cfbf019af))
+* the tray panel shows its tab strip, and each readout says which metric it is ([#12](https://github.com/tzzs/meerkat/issues/12)) ([7ada755](https://github.com/tzzs/meerkat/commit/7ada755dc612ae24bf1696fb80b8897ee3955def))
+
+
+### Performance Improvements
+
+* **perf:** the console stops rebuilding its picker and its saved sessions ([#13](https://github.com/tzzs/meerkat/issues/13)) ([0a7b546](https://github.com/tzzs/meerkat/commit/0a7b5467433560162077d55f3730d0abfb1d5499))
+
 ## [0.2.0](https://github.com/tzzs/meerkat/compare/meerkat-v0.1.0...meerkat-v0.2.0) (2026-11-23)
 
 
