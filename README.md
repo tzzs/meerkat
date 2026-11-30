@@ -1,227 +1,214 @@
 # Meerkat
 
-An Activity-Monitor-style system monitor for Windows. It shows **applications, not a wall of
-processes**: every helper process is folded into the app that started it, and each app gets one
-CPU, memory, disk, network and GPU figure. Tray readouts, a drop-down panel and a full window
-share the same live data, and a 30-day history says what happened while you were away.
+[English](README.md) · [简体中文](README.zh-CN.md)
 
-简体中文界面与英文界面都有；语言跟随系统，也可以在设置里指定。
+[![CI](https://github.com/tzzs/meerkat/actions/workflows/ci.yml/badge.svg)](https://github.com/tzzs/meerkat/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/tzzs/meerkat?label=release)](https://github.com/tzzs/meerkat/releases/latest)
 
-## What it does
+Meerkat is a Windows system monitor that shows applications, not a wall of processes. It folds every helper process into the app that started it, gives each app one CPU, memory, and disk figure, and keeps 30 days of history. Tray readouts, a drop-down panel, and a full window share the same live data.
 
-- **Tray readouts** — one notification-area icon per reading (CPU, memory, disk, network, GPU,
-  battery, temperature) as a value, a graph, or both. Click one to open the panel.
-- **Panel** — tiles or a list of every reading, the busiest apps, and quit-from-here.
-- **Window** — Overview, History, CPU, Memory, Disk, Network, GPU, Power/Temperature, Sound and
-  Bluetooth tabs; an application list with search, sort, pins and Quit / Force quit; history from
-  one hour to 30 days.
-- **Every app's own history** — what each one did, minute by minute, for 30 days. Click a row for
-  the processes it is made of, their command lines, its windows, its ports, its services, and what
-  it has read and written since it started. A History tab draws the machine on one timeline, and
-  Windows' own event log — crashes, hangs, blue screens, driver resets, failed updates, what woke
-  the machine — sits on the same axis.
-- **How an app runs** — efficiency mode, priority, and pausing it, remembered per app and applied
-  again to every process it starts. Paused apps are released when Meerkat exits.
-- **Who wrote today's bytes, and what is listening on which port** — asked by name, with the
-  project a dev server is serving.
-- **Storage map** — a treemap of what is taking a chosen volume's space, walked on demand with a
-  progress read and a cancel, the free space drawn beside the folders, and whatever could not be
-  read shown as unknown rather than folded into either. Read-only: it names, it never deletes.
-- **Memory and CPU maps** — treemaps of the programs holding RAM and using the CPU. The memory
-  map is sized by working set and says shared pages count more than once; the CPU map is sized by
-  a five-second average. The smaller apps fold into one box you can double-click to open.
-- **Runaway** — dev processes stuck long enough to be worth naming (a core pinned for a quarter of
-  an hour, a leak past 8 GB and still climbing, a server holding a port whose project is gone),
-  each with the evidence and a way to its detail. It never ends anything itself.
-- **Keep awake** — an off-by-default switch that asks Windows not to sleep while Meerkat runs, and
-  lets go the moment it exits or the switch goes back.
-- **Bluetooth** — connected devices with the batteries that can honestly be read: a percentage from
-  the standard service for the ones that expose it, and the reason there is no number for the ones
-  that do not (AirPods and their private protocol), never a made-up zero.
-- **Worth a look** — apps that keep a core busy, grow in memory over half an hour, hammer the disk
-  or the network, plus a toast for each (de-duplicated, with a cool-down).
-- **Sound mixer** — per-application volume and mute with live level meters, remembered across
-  restarts.
-- **AI assistants (off until you turn it on)** — Settings → General prints the line that adds
-  Meerkat to Claude Code and other MCP clients. They can ask what is using the machine, what
-  holds a port, what an app did this week and what Windows logged. It is read-only: the one
-  action, quitting an app, is a question the user answers in Meerkat's own window.
-- **Game performance sessions.** Record one app or the foreground window while you play. Read a
-  report afterwards with the findings and the fluctuation of every metric.
-- **Tools and startup items.** One Tools tab opens the sound mixer, Bluetooth, performance
-  sessions, and a startup manager. The manager lists HKCU Run, both HKLM Run views, and both
-  Startup folders. It can disable, delete, and restore an entry, with a backup written first.
+<img src="docs/pr-16/gpu-after.png" width="1000" alt="The GPU tab in Meerkat, with utilization, VRAM, temperature, adapters, busiest apps, and history">
 
-Nothing is faked: a reading Windows does not give an unprivileged process is shown as unavailable
-instead of as zero. Processes are read from the kernel's own table, so Defender, Windows Update
-and every service host are measured and named without elevation — service hosts for the services
-they run, which is what Windows calls them in its own language. Per-app network *bytes* need an
-ETW session only an administrator can open. The CPU package temperature is not reachable by any
-user-mode Windows API at all — the one ACPI thermal zone this machine exposes reports a static
-chassis reading that stays put under a full load, so it is shown as unavailable rather than
-passed off as the processor; the GPU's own temperature, fan and live power come from the vendor
-library without elevation.
+The GPU tab. This screenshot shows the Chinese interface. Meerkat follows the Windows display language and also ships an English interface.
 
-Meerkat has no account, no telemetry and makes no network requests.
+## Features
 
-## Game performance sessions
+### Apps, not processes
 
-Open the Performance tab. Choose the app you want to watch, or leave Meerkat following the
-foreground window. Press Start before the game and Stop when you finish. The tab keeps a live
-readout while a session runs and lists finished sessions underneath. Open one to see the verdict,
-the findings and a chart for every metric.
+Helper processes fold into the application that started them. Each app shows one CPU, memory, and disk figure, its process count, connections, listening ports, windows, and Windows services. For a development server, Meerkat also shows the project folder it serves.
 
-CPU and GPU usage, memory use, VRAM use and GPU temperature come from Windows and the vendor
-library. A reading that cannot be made stays unavailable. Two readings need a source outside
-Meerkat.
+Search, sort, pin, quit, or force quit from the app list. Per-app rules set efficiency mode and priority, and can pause the app. They apply to processes the app starts later.
 
-FPS comes from a PresentMon CSV when PresentMon is writing one to `presentmon.csv` in Meerkat's
-data directory. Start that capture before the session. Without it the report marks FPS as
-unavailable and leaves out FPS findings. Meerkat never uses the monitor refresh rate as a
-substitute for a measured frame rate.
+### Storage and resource maps
 
-CPU package temperature has no user-mode API on Windows, so the report leaves it unavailable
-rather than passing a chassis sensor off as the processor. GPU temperature comes from NVML on
-NVIDIA cards.
+The Disk tab maps what fills a volume as a treemap. It runs only when you ask, shows progress, and can be cancelled. Free space is drawn beside the folders, and anything it cannot read is shown as unknown. The map is read-only.
 
-Sessions are stored in `perf-sessions.json` in the data directory. The newest 30 are kept.
+The Memory map sizes programs by working set. The CPU map uses a five-second average. Smaller apps fold into one box that you can open.
 
-## Tools center and startup items
+### Tray, panel, and window
 
-Open **Tools** in the tab bar, or press Ctrl+0. Its cards lead to the sound mixer, Bluetooth,
-performance sessions, and **Startup items**. Escape or the back arrow returns to the cards.
+The tray can show CPU, memory, disk, network, GPU, battery, and temperature readouts, each as a value, a graph, or both. Click a tray icon to open the panel with your selected readings, the busiest apps, and quit actions. The window adds tabs for Overview, History, CPU, Memory, Disk, Network, GPU, Battery or Temperature, Sound, Bluetooth, Performance, and Tools.
 
-The startup manager reads these five locations:
+### History, insights, and events
+
+Meerkat keeps machine history from one hour to 30 days: one-minute points for two hours, five-minute points for a day, and hourly points for 30 days. It also keeps per-app history, with minute rows for a day and ten-minute rows for 30 days. Open an app to see its processes, command lines, windows, ports, services, and disk reads and writes.
+
+The History tab draws Windows event log entries on the same timeline as the metrics: crashes, hangs, blue screens, power loss, sleep and wake, driver resets, hardware errors, and installed updates. Worth a look records apps that hold a CPU core, grow in memory, or hammer the disk or network. Runaway names development processes that look stuck and never ends them.
+
+### Sound, Bluetooth, and power
+
+The Sound tab controls the output device, per-app volume and mute, and live levels. Meerkat keeps its own record so per-app settings survive a reboot or an audio service restart. Bluetooth shows connected and paired devices with the battery each one reports. Keep awake is off by default. When you turn it on, Meerkat asks Windows not to sleep while it runs, and it releases the request on exit.
+
+### Performance sessions
+
+Record one app or the foreground window while you play or work. Ctrl+Alt+P toggles foreground recording. A report shows the verdict, the findings, and a chart for CPU, GPU, memory, VRAM, GPU temperature, and frame rate. FPS needs a PresentMon capture writing `presentmon.csv` to the data directory. Without one, the report marks FPS as unavailable. The newest 30 sessions are kept.
+
+### Tools and startup items
+
+Tools opens the sound mixer, Bluetooth, performance sessions, and a startup manager. The manager reads the current user's Run key, both all-users Run views, and both Startup folders. It can disable, enable, delete, and restore entries. Disabling a registry value keeps the original value in a backup, and deleting an entry copies it first. Risk labels report observed facts only.
+
+### AI assistants
+
+The MCP server is off by default. When you turn it on, Settings shows the command that connects Meerkat to Claude Code and other MCP clients. The server runs locally over stdio and a named pipe restricted to the current Windows user. It is read-only. Quitting an app is a request that you confirm in Meerkat.
+
+Meerkat does not invent a number. When Windows does not expose a reading, the UI says it is unavailable, and the FAQ explains the common cases: CPU package temperature, per-app network bytes, and batteries that use private protocols.
+
+## Requirements
+
+- Windows 10 or Windows 11, 64-bit.
+- Microsoft Edge WebView2 Runtime. The installer downloads it if it is missing. The portable zip expects it to be installed already.
+- No administrator rights for normal use.
+
+## Install
+
+Download the latest release from [GitHub Releases](https://github.com/tzzs/meerkat/releases/latest).
+
+- Installer: `Meerkat_<version>_x64-setup.exe` installs Meerkat for the current user.
+- Portable: `Meerkat-<version>-portable-x64.zip` contains `Meerkat\meerkat.exe`. Extract the zip and run the exe. The zip does not run an installer.
+
+Meerkat registers itself to start at sign-in by default. Turn off Start at sign-in in Settings. A start from the login item stays in the tray. A start you make yourself opens the window.
+
+## Usage
+
+### Overview
+
+The window opens on Overview by default. Use the tab bar to switch views, the search box (Ctrl+F) to find an app, or Ctrl+1 to Ctrl+8 to select a tab by position. Closing the window hides Meerkat to the tray and sampling continues. Click a tray icon to open the panel, and use Keep open if you want the panel to stay. Quit Meerkat from the tray menu.
+
+### History
+
+The History tab draws one machine metric at a time on a timeline. Pick CPU, memory, disk writes, or GPU, and a range from the last hour to the last 30 days. Click the chart to select a moment. Click again or press Esc to clear it. Windows event log entries sit on the same axis, so a crash or a driver reset lines up with the CPU and memory around it.
+
+### Performance
+
+Open Performance and choose an app or follow the foreground window. Press Start before the game and Stop when you finish. The tab shows live readings and a table of past sessions. A session samples once a second.
+
+FPS comes from a PresentMon CSV named `presentmon.csv` in the data directory. Start that capture before the session. Without it, the report marks FPS as unavailable and leaves out FPS findings. Meerkat never substitutes the monitor refresh rate for a measured frame rate.
+
+### Sound
+
+Open Sound from the tab bar or the Tools center. The Sound tab shows the output device volume, the input device, per-app volume and mute, and live levels. Windows reports which apps have the microphone open. It does not expose per-app input volume.
+
+### Bluetooth
+
+Connected devices list the battery each one reports through the standard Battery Service. Devices with a private protocol, such as AirPods and most headsets, show no number instead of a made-up zero.
+
+### Tools center
+
+Open Tools in the tab bar or press Ctrl+0. The cards open the sound mixer, Bluetooth, performance sessions, and startup items. Escape or the back arrow returns to the cards.
+
+### Startup items
+
+The manager reads five locations:
 
 | Source | Location |
-|---|---|
+| --- | --- |
 | Current user | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
 | All users, 64-bit view | `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` |
 | All users, 32-bit view | the same key through the WOW64 32-bit view |
 | Current user Startup folder | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` |
 | All users Startup folder | `%ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup` |
 
-Search matches the name, command, arguments, location, or target. The source and state filters
-combine with the search, and Refresh reads every location again.
+Search matches the name, command, arguments, location, or target path. The source and state filters combine with it. Use the switch to enable or disable an entry. Disabling a registry value removes it from Run and keeps the original name, type, and text in a backup. Disabling a shortcut renames it to `.lnk.disabled`.
 
-**Enable and disable.** Disabling a registry value deletes it from Run and keeps its original name,
-type, and text in Meerkat's backup file. The row stays in the list as disabled, and its switch puts
-the exact value back. Disabling a `.lnk` renames it to `.lnk.disabled`; enabling it renames the file
-back. Other files in a Startup folder stay visible and read-only.
+Delete asks for confirmation, writes a copy under `startup/backups/`, and then removes the entry. Deleted backups lists those copies and can restore them. Restore refuses to overwrite a different entry that appeared in the meantime.
 
-**Delete and restore.** Delete asks for confirmation, writes a copy under the data directory, and
-only then removes the entry. The **Deleted backups** card lists those copies. Restore writes the
-original entry back. It refuses to overwrite a different entry that has appeared in the meantime.
+All-users entries can need administrator rights. Windows returns an access error and Meerkat changes nothing. Meerkat never elevates itself. Its own login entry is read-only here. Change it in Settings.
 
-Registry modification time is the Run key's last-write time, because Windows does not expose a
-timestamp per value. Risk labels report evidence only: all-users location, a missing or unresolved
-target, a network or temporary path, a script target, an unreadable shortcut, or both `.lnk` and
-`.lnk.disabled` present. Meerkat's own login entry is read-only here; change it in Settings.
+## FAQ
 
-All-users entries may need administrator rights. Windows then returns an access error and Meerkat
-shows it without changing anything. Meerkat never elevates itself.
+### Does Meerkat need administrator rights?
 
-## 工具中心与启动项
+No for normal use. Meerkat runs as the signed-in user and never elevates itself. All-users startup entries may need administrator rights. Windows then returns an access error and Meerkat changes nothing.
 
-打开标签栏里的**工具**，或按 Ctrl+0。卡片分别进入声音混音器、蓝牙、性能会话和**启动项**；按
-Escape 或左上角返回箭头回到卡片。
+### Where does Meerkat store my data?
 
-启动项管理器读取五个位置：当前用户的 HKCU Run、所有用户的 HKLM Run 64 位与 32 位视图、
-当前用户的启动文件夹（`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`）和所有用户的
-启动文件夹（`%ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup`）。
+`%APPDATA%\com.tzz.meerkat\`.
 
-搜索会同时匹配名称、命令、参数、位置和目标路径，来源与状态筛选可以和搜索一起使用。
+| File | Contents |
+| --- | --- |
+| `settings.json` | Settings. An unreadable file is kept as `settings.json.bad`, and a migrated file keeps one backup as `settings.v<N>.json.bak`. |
+| `history.json` | Machine history: one-minute points for two hours, five-minute points for a day, hourly points for 30 days. |
+| `apps.db` | Per-app usage in SQLite: minute rows for a day, ten-minute rows for 30 days. |
+| `daily.json` | Network bytes per local day, for the 7-day and 30-day totals. |
+| `insights.json` | The Worth a look list. |
+| `perf-sessions.json` | Performance sessions and their reports. The newest 30 are kept. |
+| `rules.json` | Per-app efficiency mode, priority, and muted alerts. |
+| `audio-volumes.json` | Remembered per-app volume and mute. |
+| `startup-backups.json` | Original startup values and copies of deleted entries. The copies are under `startup/backups/`. |
+| `logs/meerkat.log` | Diagnostics. Rotated at 512 KiB to `meerkat.log.1`. |
 
-**禁用与启用。** 禁用注册表项会从 Run 删除该值，并把原始名称、类型和文本写入 Meerkat 的备份
-文件；列表中仍显示这一项为已禁用，开关可以把它原样写回。禁用 `.lnk` 会改名为
-`.lnk.disabled`，启用时再改回来。启动文件夹里的其他文件只显示、不可修改。
+A folder left by the pre-rename build (`com.tzz.pulse`) is adopted on first launch for any file this build does not have. It is never overwritten or deleted.
 
-**删除与恢复。** 删除前会弹出确认框，先复制到数据目录，成功后才移除原项目。**已删除的备份**
-卡片列出这些副本，可以把原项目写回。如果目标位置之后出现了不同的项目，恢复会拒绝覆盖。
+### What does Meerkat collect, and what does it upload?
 
-注册表的修改时间显示的是 Run 键的最后写入时间，因为 Windows 不提供每个值的独立时间戳。
-风险提示只报告可以观察到的事实：所有用户位置、目标缺失或无法解析、网络或临时路径、脚本目标、
-快捷方式不可读、`.lnk` 和 `.lnk.disabled` 同时存在。Meerkat 自己的登录项在这里只读，请到设置中修改。
+Meerkat reads process names, command lines, window titles, service names, listening ports, file paths in the storage map, and Windows event log entries. It reads them locally, and the data it keeps is in the files above.
 
-所有用户的启动项可能需要管理员权限。Windows 拒绝时 Meerkat 会显示访问错误，并且不做任何改动；
-Meerkat 不会自行提权。
+Meerkat has no account, no telemetry, and makes no network requests. Nothing is uploaded. The installer downloads the WebView2 runtime from Microsoft only when it is missing.
 
-## Requirements
+The MCP server is off by default. When you turn it on, a local process answers an AI assistant over stdin and stdout and a named pipe that only your Windows user can open. It is read-only. Command lines with secrets masked and window titles are given to the assistant, and the assistant may send them to its model. Meerkat does not send them.
 
-- Windows 10/11 x64 with the WebView2 runtime
-- Rust, **stable-x86_64-pc-windows-gnu**, with MinGW binutils on `PATH` (`dlltool`, `windres`)
-- Node 24 and pnpm 10
+### Why is CPU temperature unavailable?
 
-## Develop
+Windows has no user-mode API for CPU package temperature. The ACPI thermal zone on some machines reports a fixed chassis reading that does not move under load. Meerkat shows the reading as unavailable instead of passing it off as the processor temperature. GPU temperature, fan speed, and power come from the vendor library without elevation.
 
-```bash
+### Why are per-app network bytes not shown?
+
+Windows reports per-app network bytes only to an elevated listener. Meerkat does not elevate, so it shows machine-wide network rates and per-app connections and listening ports instead.
+
+### Does Meerkat need an internet connection?
+
+No. Meerkat works offline. The installer needs a connection only when WebView2 is missing.
+
+## Development
+
+### Prerequisites
+
+- Windows 10 or Windows 11, 64-bit.
+- Node.js 24 and pnpm 10.25.0. CI uses these versions.
+- Rust stable, 1.85 or newer. CI builds with the default MSVC toolchain. A GNU toolchain build also works.
+- WebView2 Runtime.
+- Microsoft C++ Build Tools for an MSVC build.
+
+### Run locally
+
+```powershell
 pnpm install
 pnpm tauri dev
 ```
 
-Things worth knowing:
+To keep a debug build's data in another folder, set `MEERKAT_DATA_DIR` before you start it. This lets a test instance run beside the one you use every day.
 
-- A debug build loads the Vite dev server, so it never registers itself to start at sign-in, and it
-  removes a sign-in entry that points at itself (an older build used to leave one behind, which
-  opened an empty "localhost refused to connect" window at every sign-in).
-- `MEERKAT_DATA_DIR=<dir> pnpm tauri dev` (a debug build only) keeps its data somewhere else, so
-  a test instance can run beside the one in daily use.
-- `MEERKAT_DEV_MIRROR=1 pnpm tauri dev` makes the debug backend mirror its state into
-  `%APPDATA%\com.tzz.meerkat\dev`, so `pnpm dev` in a plain browser shows the same live figures.
-- If `cargo` fails once with `dlltool could not create import library … .dll_imports`, it is a
-  parallel-build race in some MinGW distributions: re-run with `-j 2`.
-- The UI probes in `scripts/*.mjs` talk to the WebView2 debugging port; each file's header says how
-  to start the app for it (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`).
-- The app icon is `src-tauri/icons/icon-source.png`: the top-left mark from the logo board,
-  cut out at its native 420×349 with a transparent background. `python scripts/make_icons.py`
-  (Pillow only) redraws `icon.png`, `icon.ico`, `icon-share.png` and `tray.png` from it,
-  shrinking for the smaller sizes and never upscaling past the source.
+```powershell
+$env:MEERKAT_DATA_DIR = "<dir>"
+pnpm tauri dev
+```
 
 ### Checks
 
-```bash
-pnpm build          # tsc --noEmit + vite build
-pnpm test           # vitest (pure formatting, series, ordering, number parsing, …)
-cd src-tauri && cargo test
-node scripts/release-check.mjs   # runs the release binary and reads the CSP header off it
+```powershell
+pnpm build          # type-check and bundle the frontend
+pnpm test           # Vitest unit tests
+pnpm check:css      # CSS token check
+cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-## Build and package
+After `pnpm tauri build`, `node scripts/release-check.mjs` starts the packaged binary and checks that the page renders under the CSP.
 
-```bash
-pnpm tauri build          # NSIS installer (per-user)
-pnpm package:portable     # zip with meerkat.exe and WebView2Loader.dll
+### Build
+
+```powershell
+pnpm tauri build          # NSIS installer
+pnpm package:portable     # portable zip
 ```
 
-## Where things live
+## Contributing
 
-User data is in `%APPDATA%\com.tzz.meerkat\`:
+Open an issue for a bug or a feature request. Pull requests are welcome. Keep each one focused. Before you open a pull request, run `pnpm build`, `pnpm test`, `pnpm check:css`, and `cargo test --manifest-path src-tauri/Cargo.toml`.
 
-| File | What |
-|---|---|
-| `settings.json` | versioned and migrated on load (the previous version is kept once as `settings.v<N>.json.bak`); an unreadable file is kept as `settings.json.bad` |
-| `history.json` | the machine as a whole: one-minute points for two hours, five-minute for a day, hourly for 30 days |
-| `apps.db` | what each *app* did, per minute for a day and per ten minutes for 30, in SQLite |
-| `daily.json` | bytes moved per local day, for the 7- and 30-day totals |
-| `insights.json` | the "worth a look" list |
-| `perf-sessions.json` | finished game sessions, their samples and their reports, newest 30 kept |
-| `rules.json` | how an app should run (efficiency mode, priority, muted alerts) |
-| `audio-volumes.json` | remembered per-app volumes |
-| `startup-backups.json` | original startup values and copies kept for restore, under `startup/backups/` |
-| `logs/meerkat.log` | diagnostics (rotated at 512 KiB); the last lines are in Settings → About → Copy report |
+## License
 
-A folder left by the build that was called Pulse (`com.tzz.pulse`) is adopted on the first launch
-of this one, for any file this build does not have yet. It is never overwritten, and it is never
-deleted.
+Meerkat does not include a LICENSE file yet. Until one is added, all rights are reserved. Open an issue if you need a license for reuse.
 
-Source layout:
+## Languages
 
-- `src-tauri/src` — `metrics/` (sampler, `ntproc` (the kernel's process table), `grouping`
-  (processes → apps), `services`, `projects`, PDH counters, GPU, battery, network), `history`
-  (the machine), `apphistory` (per app, SQLite), `daily`, `events` (Windows' event log), `rules`
-  + `control` (how an app runs), `alerts`, `settings`, `startup` (startup items and their backups),
-  `audio` (Core Audio), `tray*` / `menu`
-  (notification-area icons and the panel), `quit` (what may be closed and how), `toast`, `mcp`,
-  `i18n`, `diag`, `ipc`.
-- `src` — `App.tsx` (window), `panel/` (tray panel), `components/`, `lib/` (store, IPC, pure
-  helpers with tests), `i18n/`.
+[English](README.md) · [简体中文](README.zh-CN.md)
