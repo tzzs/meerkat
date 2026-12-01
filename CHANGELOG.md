@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/tzzs/meerkat/compare/meerkat-v0.3.0...meerkat-v0.4.0) (2026-12-01)
+
+
+### Features
+
+* show each app's real icon from the shell, cached on disk ([#21](https://github.com/tzzs/meerkat/issues/21)) ([f0e29fe](https://github.com/tzzs/meerkat/commit/f0e29fe6b11d3df841dad0939560e05c45d72ce5))
+
 ## [0.3.0](https://github.com/tzzs/meerkat/compare/meerkat-v0.2.0...meerkat-v0.3.0) (2026-11-30)
 
 
