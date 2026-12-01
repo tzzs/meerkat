@@ -59,6 +59,8 @@ pub struct AppState {
     /// Whether AI assistants may read Meerkat over MCP (mcp.rs). Off until the user turns it on.
     pub mcp_enabled: std::sync::atomic::AtomicBool,
     pub data_dir: PathBuf,
+    /// Real icons for app rows; the sampler never touches it.
+    pub icons: crate::icons::Icons,
     pub app: OnceLock<AppHandle>,
 }
 
@@ -386,27 +388,60 @@ pub fn snapshot_audio() -> Result<AudioState, String> {
     })
 }
 
-/// One application's real icon, as a data URL the row can drop straight into an `<img>`.
+/// One application's real icon.
 ///
-/// Async because extraction makes the shell load the executable's module, which costs tens
-/// of milliseconds the first time each file is touched; a synchronous command would pay that
-/// on the thread that paints the window. The work goes to `spawn_blocking` so even the async
-/// runtime's workers stay free for the sampler.
+/// The first extraction loads the executable's shell module, so the work goes through
+/// `spawn_blocking` and the icon service's own threads.
+///
+/// `pid` and `hwnd` are optional: when the row has them, a Store app can be resolved through
+/// its package identity and a window's borrowed icon becomes the last fallback.
 #[tauri::command]
-pub async fn app_icon(exe_path: String, size: i32) -> Option<String> {
-    let image = tauri::async_runtime::spawn_blocking(move || crate::icons::icon_for(&exe_path, size))
-        .await
-        .ok()??;
-    png_data_url(&image)
+pub async fn app_icon(
+    state: State<'_, AppState>,
+    exe_path: String,
+    size: i32,
+    pid: Option<u32>,
+    hwnd: Option<isize>,
+) -> Result<AppIconReply, String> {
+    let icons = state.icons.clone();
+    let ask = crate::icons::IconAsk::new(PathBuf::from(exe_path), pid, hwnd, size);
+    match tauri::async_runtime::spawn_blocking(move || icons.resolve(ask)).await {
+        Ok(status) => Ok(app_icon_reply(status)),
+        Err(error) => {
+            crate::diag::warn(format!("icon task failed: {error}"));
+            Ok(AppIconReply::Unsupported)
+        }
+    }
 }
 
-fn png_data_url(image: &crate::icons::IconImage) -> Option<String> {
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum AppIconReply {
+    Ok {
+        #[serde(rename = "dataUrl")]
+        data_url: String,
+    },
+    PermissionDenied,
+    PathMissing,
+    NoIconResource,
+    Unsupported,
+}
+
+fn app_icon_reply(status: crate::icons::IconStatus) -> AppIconReply {
+    use crate::icons::IconStatus;
     use base64::Engine;
-    let rgba = image::RgbaImage::from_raw(image.width, image.height, image.rgba.clone())?;
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    rgba.write_to(&mut cursor, image::ImageFormat::Png).ok()?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(cursor.into_inner());
-    Some(format!("data:image/png;base64,{encoded}"))
+    match status {
+        IconStatus::Ok(png) => {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(png.bytes());
+            AppIconReply::Ok {
+                data_url: format!("data:image/png;base64,{encoded}"),
+            }
+        }
+        IconStatus::PermissionDenied => AppIconReply::PermissionDenied,
+        IconStatus::PathMissing => AppIconReply::PathMissing,
+        IconStatus::NoIconResource => AppIconReply::NoIconResource,
+        IconStatus::Unsupported => AppIconReply::Unsupported,
+    }
 }
 
 /// The mixer's state. The Sound tab polls this four times a second.

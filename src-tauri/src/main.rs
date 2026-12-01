@@ -210,6 +210,7 @@ fn run() -> tauri::Result<()> {
                 panel_anchor: Mutex::new(None),
                 panel_size: Mutex::new(None),
                 panel_blurred_at: AtomicU64::new(0),
+                icons: icons::Icons::open(&app_data),
                 data_dir: app_data,
                 app: OnceLock::new(),
             });
