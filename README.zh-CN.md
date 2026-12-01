@@ -204,6 +204,8 @@ pnpm tauri build          # NSIS 安装包
 pnpm package:portable     # 便携版 zip
 ```
 
+要把已签名的安装包发布到 Microsoft Store，见[应用商店发布](docs/store-publishing.md)。
+
 ## 贡献
 
 发现 bug 或有功能建议，请开 issue。欢迎提交 pull request，请让每个 PR 只做一件事。提 PR 前请运行 `pnpm build`、`pnpm test`、`pnpm check:css`，以及 `cargo test --manifest-path src-tauri/Cargo.toml`。
