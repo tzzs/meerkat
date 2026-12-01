@@ -294,6 +294,10 @@ const en = {
   "kind.service": "Service",
   "kind.system": "System",
   "kind.packaged": "Packaged",
+  "icon.permissionDenied": "Meerkat does not have permission to read this app's icon.",
+  "icon.pathMissing": "The app's file no longer exists.",
+  "icon.noIconResource": "This app has no icon of its own.",
+  "icon.unsupported": "This app's icon cannot be shown.",
 
   "range.1h": "Last hour",
   "range.12h": "Last 12 hours",
