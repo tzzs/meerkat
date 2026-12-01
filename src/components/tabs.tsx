@@ -1072,7 +1072,13 @@ function PortsCard() {
               >
                 <span className="port-number num">{row.port}</span>
                 <span className={`port-scope ${row.scope === "network" ? "open" : ""}`}>{scope(row)}</span>
-                <AppIcon name={label} seed={row.app?.key ?? String(row.pid)} exePath={row.app?.exePath || undefined} />
+                <AppIcon
+                  name={label}
+                  seed={row.app?.key ?? String(row.pid)}
+                  exePath={row.app?.exePath || undefined}
+                  pid={row.app?.mainPid}
+                  hwnd={row.app?.windows.find((window) => window.visible)?.hwnd}
+                />
                 <span className="port-app">
                   <span className="row-name">{label}</span>
                   {row.app?.project && <span className="row-sub">{row.app.project}</span>}
@@ -1734,7 +1740,13 @@ function RunawayCard({ runaways }: { runaways: RunawayVerdict[] }) {
                 onClick={() => openDetail(verdict.appKey, seed)}
                 onKeyDown={(event) => event.key === "Enter" && openDetail(verdict.appKey, seed)}
               >
-                <AppIcon name={label} seed={verdict.appKey} exePath={live?.exePath || undefined} />
+                <AppIcon
+                  name={label}
+                  seed={verdict.appKey}
+                  exePath={live?.exePath || undefined}
+                  pid={live?.mainPid}
+                  hwnd={live?.windows.find((window) => window.visible)?.hwnd}
+                />
                 <div className="row-main">
                   <span className="row-name">{label}</span>
                   <span className="row-sub">{runawayReason(verdict.reason, t, units)}</span>

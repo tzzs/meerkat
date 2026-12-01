@@ -262,7 +262,13 @@ export function PanelApp() {
                     }
                   }}
                 >
-                  <AppIcon name={label} seed={app.key} exePath={app.exePath || undefined} />
+                  <AppIcon
+                    name={label}
+                    seed={app.key}
+                    exePath={app.exePath || undefined}
+                    pid={app.mainPid}
+                    hwnd={app.windows.find((window) => window.visible)?.hwnd}
+                  />
                   <span className="panel-app-name">{label}</span>
                   <span className="panel-app-mem num">{formatBytes(app.memoryBytes, units)}</span>
                   <span className="panel-app-cpu num">{formatPercent(cpuDisplay(app.cpuPercent, units), units.locale)}</span>

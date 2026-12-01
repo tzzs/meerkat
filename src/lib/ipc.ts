@@ -1,4 +1,5 @@
 import type { LogLevel } from "./report";
+import type { AppIconReply } from "./icons";
 import type {
   AppPoint,
   AppRule,
@@ -233,12 +234,16 @@ export const ipc = {
     const result = await attempt<null>("audio_set_endpoint", { endpointId, volume, muted });
     return result.ok ? null : result.error;
   },
-  /**
-   * A real application icon as a data URL, or null when the executable has no readable icon.
-   * Callers cache per path: extraction makes the shell load the module, so the first ask for
-   * a given program is the expensive one.
-   */
-  appIcon: (exePath: string, size: number) => call<string | null>("app_icon", { exePath, size }),
+  /** A real application icon, or the typed reason there is none. Callers cache per target. */
+  appIcon: async (
+    exePath: string,
+    size: number,
+    pid?: number,
+    hwnd?: number,
+  ): Promise<AppIconReply> =>
+    (await call<AppIconReply>("app_icon", { exePath, size, pid: pid ?? null, hwnd: hwnd ?? null })) ?? {
+      status: "unsupported",
+    },
   /**
    * Window management for the frameless main window. No-ops outside Tauri so a plain
    * browser mirror of the UI still renders.

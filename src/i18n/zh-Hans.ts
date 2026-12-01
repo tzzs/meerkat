@@ -296,6 +296,10 @@ const zh: Record<Key, string> = {
   "kind.service": "服务",
   "kind.system": "系统",
   "kind.packaged": "打包应用",
+  "icon.permissionDenied": "Meerkat 无权读取这个应用的图标。",
+  "icon.pathMissing": "这个应用的文件已经不在了。",
+  "icon.noIconResource": "这个应用没有自己的图标。",
+  "icon.unsupported": "这个应用的图标无法显示。",
 
   "range.1h": "最近 1 小时",
   "range.12h": "最近 12 小时",

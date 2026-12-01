@@ -290,7 +290,13 @@ export function AppDetailSheet() {
     <Sheet open={Boolean(detailKey)} onOpenChange={(open) => !open && closeDetail()}>
       <SheetContent label={t("detail.title", { name: label })}>
         <header className="flex items-center gap-3 border-b border-input px-5 py-4">
-          <AppIcon name={label} seed={app.key} exePath={app.exePath || undefined} />
+          <AppIcon
+            name={label}
+            seed={app.key}
+            exePath={app.exePath || undefined}
+            pid={app.mainPid}
+            hwnd={app.windows.find((window) => window.visible)?.hwnd}
+          />
           <div className="min-w-0 flex-1">
             <div className="truncate font-display text-[15px] font-[650] tracking-[-0.01em]">{label}</div>
             <div className="truncate text-[11.5px] text-ink-3">

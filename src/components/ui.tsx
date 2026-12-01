@@ -43,10 +43,14 @@ import {
 } from "../lib/apps";
 import { usePins } from "../lib/pins";
 import { AppMenu, isMenuKey, menuTarget, type AppMenuTarget } from "./AppMenu";
+import { IconFace } from "./icon-face";
+import { iconTierFor, iconView, type AppIconReply, type IconTier } from "../lib/icons";
 import type { UnitPrefs } from "../lib/format";
 import type { Translate } from "../i18n";
 import type { AppInfo, Availability } from "../lib/types";
 import { UNREADABLE_GROUP } from "../lib/types";
+
+export { Monogram } from "./icon-face";
 
 /**
  * The card every tab is built from. Its parts are the shadcn primitives in ./ui/card; this
@@ -463,93 +467,110 @@ const KIND_TONE: Record<AppInfo["kind"], string> = {
   packaged: "",
 };
 
-export const Monogram = memo(function Monogram({ name, seed }: { name: string; seed: string }) {
-  const hue = useMemo(() => {
-    let h = 0;
-    for (const c of seed) h = (h * 31 + c.charCodeAt(0)) % 360;
-    return h;
-  }, [seed]);
-  return (
-    <span
-      className="mono-avatar"
-      style={{ background: `hsl(${hue} 42% 34%)`, color: `hsl(${hue} 70% 86%)` }}
-    >
-      {(name.trim()[0] ?? "?").toUpperCase()}
-    </span>
-  );
-});
-
 export type { AppMetric } from "../lib/apps";
 export { appValue } from "../lib/apps";
 
-/** The leading column of a row: 22 CSS px, whether it holds an icon or an initial. */
-export const AVATAR_PX = 22;
+function useDevicePixelRatio(): number {
+  const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1);
+  useEffect(() => {
+    const query = window.matchMedia(`(resolution: ${dpr}dppx)`);
+    const update = () => setDpr(window.devicePixelRatio || 1);
+    query.addEventListener("change", update);
+    window.addEventListener("resize", update);
+    return () => {
+      query.removeEventListener("change", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [dpr]);
+  return dpr;
+}
 
-const iconCache = new Map<string, string | null>();
-const iconRequests = new Map<string, Promise<string | null>>();
+const iconReplies = new Map<string, AppIconReply>();
+const iconRequests = new Map<string, Promise<AppIconReply>>();
 
-/** One ask per executable per size, shared by every row that shows the same program. */
-function loadIcon(exePath: string, size: number): Promise<string | null> {
-  const key = `${exePath}@${size}`;
+function iconCacheKey(exePath: string, pid: number | undefined, hwnd: number | undefined, tier: IconTier): string {
+  return `${exePath}|${pid ?? ""}|${hwnd ?? ""}|${tier}`;
+}
+
+function loadIcon(
+  key: string,
+  exePath: string,
+  tier: IconTier,
+  pid?: number,
+  hwnd?: number,
+): Promise<AppIconReply> {
   const running = iconRequests.get(key);
   if (running) return running;
-  const request = ipc.appIcon(exePath, size).then((url) => {
-    iconCache.set(key, url);
-    iconRequests.delete(key);
-    return url;
-  });
+  const request = ipc
+    .appIcon(exePath, tier, pid, hwnd)
+    .catch(() => ({ status: "unsupported" }) as AppIconReply)
+    .then((reply) => {
+      iconReplies.set(key, reply);
+      iconRequests.delete(key);
+      return reply;
+    });
   iconRequests.set(key, request);
   return request;
 }
 
 /**
- * A program's own icon, with the initial behind it.
- *
- * The fallback is not decoration: a process whose executable cannot be read has no icon to
- * ask for, and a row with an empty leading column reads as a row that failed to load.
+ * A program's own icon, with the initial behind it when extraction failed.
  */
 export const AppIcon = memo(function AppIcon({
   name,
   seed,
   exePath,
+  pid,
+  hwnd,
 }: {
   name: string;
   seed: string;
   exePath?: string;
+  pid?: number;
+  hwnd?: number;
 }) {
-  // Asked for at the device scale, or a 22px icon on a 150% display is resampled and soft.
-  const size = Math.max(AVATAR_PX, Math.round(AVATAR_PX * (window.devicePixelRatio || 1)));
-  const key = exePath ? `${exePath}@${size}` : "";
-  const [src, setSrc] = useState<string | null>(() => (key ? iconCache.get(key) ?? null : null));
+  const { t } = useStore();
+  const tier = iconTierFor(useDevicePixelRatio());
+  const key = exePath ? iconCacheKey(exePath, pid, hwnd, tier) : "";
+  const [reply, setReply] = useState<AppIconReply | null>(() =>
+    key ? iconReplies.get(key) ?? null : null,
+  );
 
   useEffect(() => {
     if (!key || !exePath) {
-      setSrc(null);
+      setReply(null);
       return;
     }
-    const known = iconCache.get(key);
-    if (known !== undefined) {
-      setSrc(known);
+    const known = iconReplies.get(key);
+    if (known) {
+      setReply(known);
       return;
     }
+    setReply(null);
     let current = true;
-    void loadIcon(exePath, size).then((url) => {
-      if (current) setSrc(url);
+    void loadIcon(key, exePath, tier, pid, hwnd).then((next) => {
+      if (current) setReply(next);
     });
     return () => {
       current = false;
     };
-  }, [key, exePath, size]);
+  }, [key, exePath, tier, pid, hwnd]);
 
-  if (!src) return <Monogram name={name} seed={seed} />;
   return (
-    <img
-      className="app-icon"
-      src={src}
-      width={AVATAR_PX}
-      height={AVATAR_PX}
-      alt=""
-      draggable={false}
+    <IconFace
+      view={iconView(exePath ? reply : { status: "unsupported" })}
+      name={name}
+      seed={seed}
+      t={t}
+      onImageError={
+        key
+          ? () => {
+              const failed: AppIconReply = { status: "unsupported" };
+              iconReplies.set(key, failed);
+              setReply(failed);
+            }
+          : undefined
+      }
     />
   );
 });
@@ -642,7 +663,13 @@ const AppRow = memo(function AppRow({
           onMenu(app, label, event.currentTarget, event);
         }}
       >
-        <AppIcon name={label} seed={app.key} exePath={app.exePath || undefined} />
+        <AppIcon
+          name={label}
+          seed={app.key}
+          exePath={app.exePath || undefined}
+          pid={app.mainPid}
+          hwnd={app.windows.find((window) => window.visible)?.hwnd}
+        />
         <div className="row-main">
           <span className="row-name">{label}</span>
           <span className={`row-sub ${KIND_TONE[app.kind]}`}>
