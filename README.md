@@ -204,6 +204,8 @@ pnpm tauri build          # NSIS installer
 pnpm package:portable     # portable zip
 ```
 
+To publish a signed installer to the Microsoft Store, see [Store publishing](docs/store-publishing.md).
+
 ## Contributing
 
 Open an issue for a bug or a feature request. Pull requests are welcome. Keep each one focused. Before you open a pull request, run `pnpm build`, `pnpm test`, `pnpm check:css`, and `cargo test --manifest-path src-tauri/Cargo.toml`.
