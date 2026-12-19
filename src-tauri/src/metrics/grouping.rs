@@ -212,10 +212,12 @@ fn file_description(exe: &str) -> Option<String> {
             &mut tlen,
         )
         .as_bool()
+            || translation.is_null()
+            || tlen < 4
         {
             return None;
         }
-        let words = std::slice::from_raw_parts(translation.cast::<u16>(), 4);
+        let words = std::slice::from_raw_parts(translation.cast::<u16>(), 2);
         let query = utf16(&format!(
             "\\StringFileInfo\\{:04x}{:04x}\\FileDescription",
             words[0], words[1]

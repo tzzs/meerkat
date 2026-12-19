@@ -275,6 +275,7 @@ fn on_exit(app: &AppHandle) {
         history.flush();
         drop(history);
         state.app_history.lock().unwrap_or_else(|p| p.into_inner()).flush();
+        state.daily.lock().unwrap_or_else(|p| p.into_inner()).save();
         state.perf.lock().unwrap_or_else(|p| p.into_inner()).flush();
         // A paused app must not outlive the program that paused it. A crash skips this; the
         // list on disk catches that case at the next start (rules.rs).

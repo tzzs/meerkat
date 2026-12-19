@@ -44,11 +44,11 @@ for (const file of [...styleFiles, ...sourceFiles]) {
   for (const match of text.matchAll(/"(--[a-z0-9-]+)"/gi)) {
     defined.add(match[1].toLowerCase());
   }
-  if (file.endsWith(".css")) {
-    for (const match of text.matchAll(/var\(\s*(--[a-z0-9-]+)\s*(,)?/gi)) {
+  if (file.endsWith(".css") || file.endsWith(".tsx")) {
+    for (const match of text.matchAll(/var\(\s*(--[a-z0-9-]+)\s*([,)])/gi)) {
       const name = match[1].toLowerCase();
-      // A fallback makes the read safe by design.
-      if (match[2] === ",") continue;
+      // A fallback makes the read safe by design; Radix injects --radix-* at runtime.
+      if (match[2] === "," || name.startsWith("--radix-")) continue;
       read.push(name);
       readBy.push(`${where}: ${name}`);
     }

@@ -118,7 +118,7 @@ function drawCard(ctx: CanvasRenderingContext2D, card: ShareCardInput) {
 
   ctx.fillStyle = token(canvas, "--text-2", "#a1a1a6");
   ctx.font = `400 22px "Segoe UI Variable Text", system-ui, sans-serif`;
-  label(card.subtitle, 64, 172);
+  ctx.fillText(clip(ctx, card.subtitle, width - 128), 64, 172);
 
   rows.forEach((row, index) => {
     const box = boxes[index];
@@ -145,10 +145,6 @@ function drawCard(ctx: CanvasRenderingContext2D, card: ShareCardInput) {
       ctx.fill();
     }
   });
-
-  ctx.fillStyle = token(canvas, "--text-3", "#6e6e73");
-  ctx.font = `500 18px "Segoe UI Variable Text", system-ui, sans-serif`;
-  ctx.fillText(`${width}×${height}`, 64, height - 48);
 }
 
 /** A string that will not be drawn past its column; the canvas has no text wrapping. */

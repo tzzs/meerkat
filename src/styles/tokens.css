@@ -44,7 +44,7 @@
   /* Not drawn: a hairline border on a card. Vitals layers surfaces by background difference
      and carries the one 1px ring inside the shadow, which is why its cards look inset rather
      than outlined. */
-  --ring: rgba(255, 255, 255, 0.102);
+  --card-ring: rgba(255, 255, 255, 0.102);
   --ring-dark: rgba(0, 0, 0, 0.14);
 
   /* Vitals' per-metric hues. CPU is blue, memory lavender, network green — the green CPU this
@@ -64,10 +64,10 @@
   /* Chrome that has to read as an edge rather than a hint: a text field's outline, a table's
      rule, the scrollbar thumb. */
   --line-strong: rgba(255, 255, 255, 0.14);
-  --shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--ring);
+  --shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--card-ring);
   /* A card is a raised surface with the 1px ring and none of the drop shadow: a card in a
      list of cards should not each throw its own shadow. */
-  --card-shadow: 0 0 0 1px var(--ring);
+  --card-shadow: 0 0 0 1px var(--card-ring);
 }
 
 :root,
@@ -97,10 +97,10 @@
   --glass: rgba(255, 255, 255, 0.88);
   --accent: #007aff;
   --accent-ink: #ffffff;
-  --ring: rgba(0, 0, 0, 0.14);
+  --card-ring: rgba(0, 0, 0, 0.14);
   --line: rgba(0, 0, 0, 0.078);
   --line-strong: rgba(0, 0, 0, 0.16);
-  --shadow: 0 30px 80px -20px rgba(15, 30, 70, 0.28), 0 0 0 1px var(--ring);
+  --shadow: 0 30px 80px -20px rgba(15, 30, 70, 0.28), 0 0 0 1px var(--card-ring);
   /* Light takes the same hues one step deeper, or they wash out on white. */
   --m-cpu: #2a78d6;
   --m-memory: #4a3aa7;

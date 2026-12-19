@@ -78,7 +78,13 @@ describe("visibleSections", () => {
   });
 
   it("shows everything for a tab with no saved list", () => {
-    expect(visibleSections(fallbackSettings, "network")).toEqual(["adapters", "history", "connections"]);
+    expect(visibleSections(fallbackSettings, "network")).toEqual([
+      "totals",
+      "adapters",
+      "history",
+      "ports",
+      "connections",
+    ]);
   });
 
   it("has every section the tabs draw", () => {

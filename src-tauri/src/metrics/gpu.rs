@@ -293,14 +293,7 @@ impl EngineProbe {
             let Some(device) = devices.iter().find(|d| d.name.to_lowercase() == name) else {
                 continue;
             };
-            adapter.temperature_c = device.temperature_c.map(|v| v as f64);
-            adapter.fan_percent = device.fan_percent.map(|v| v as f64);
-            adapter.power_watts = device.power_watts.map(|v| v as f64);
-            // DXGI reports zero used video memory on NVIDIA drivers, which is an absence
-            // rather than a measurement; NVML has the real figure.
-            if adapter.dedicated_used_bytes.unwrap_or(0) == 0 {
-                adapter.dedicated_used_bytes = device.memory_used_bytes;
-            }
+            apply_nvml_device(adapter, device);
         }
     }
 
@@ -480,6 +473,17 @@ impl EngineLoads {
         out.sort_by(|a, b| b.percent.total_cmp(&a.percent).then(a.pid.cmp(&b.pid)));
         out.truncate(200);
         out
+    }
+}
+
+fn apply_nvml_device(adapter: &mut GpuAdapter, device: &crate::nvml::NvmlDevice) {
+    adapter.temperature_c = device.temperature_c.map(|v| v as f64);
+    adapter.fan_percent = device.fan_percent.map(|v| v as f64);
+    adapter.power_watts = device.power_watts.map(|v| v as f64);
+    // NVML reports real-time adapter VRAM; overwrite on every reading rather than freezing
+    // after the first non-zero value.
+    if let Some(used) = device.memory_used_bytes {
+        adapter.dedicated_used_bytes = Some(used);
     }
 }
 
@@ -845,5 +849,40 @@ mod tests {
         let pids: Vec<u32> = loads.processes().iter().map(|p| p.pid).collect();
         assert_eq!(pids, vec![300]);
         assert_eq!(loads.per_adapter(&[vec![DGPU]]).0, vec![Some(0.5)]);
+    }
+
+    #[test]
+    fn nvml_vram_updates_on_subsequent_readings() {
+        let mut adapter = GpuAdapter {
+            index: 0,
+            name: "RTX 5060 Ti".into(),
+            dedicated_total_bytes: Some(16 * 1024 * 1024 * 1024),
+            dedicated_used_bytes: Some(0),
+            shared_used_bytes: None,
+            utilization_percent: None,
+            temperature_c: None,
+            fan_percent: None,
+            power_watts: None,
+        };
+        let first = crate::nvml::NvmlDevice {
+            name: "RTX 5060 Ti".into(),
+            temperature_c: Some(42.0),
+            fan_percent: Some(0.0),
+            power_watts: Some(15.0),
+            memory_used_bytes: Some(2_000_000_000),
+        };
+        let second = crate::nvml::NvmlDevice {
+            name: "RTX 5060 Ti".into(),
+            temperature_c: Some(68.0),
+            fan_percent: Some(55.0),
+            power_watts: Some(165.0),
+            memory_used_bytes: Some(7_500_000_000),
+        };
+        apply_nvml_device(&mut adapter, &first);
+        assert_eq!(adapter.dedicated_used_bytes, Some(2_000_000_000));
+        apply_nvml_device(&mut adapter, &second);
+        assert_eq!(adapter.dedicated_used_bytes, Some(7_500_000_000));
+        assert_eq!(adapter.temperature_c, Some(68.0));
+        assert_eq!(adapter.fan_percent, Some(55.0));
     }
 }

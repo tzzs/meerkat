@@ -100,8 +100,17 @@ export default function App() {
           }
           // An AI assistant asked to quit an app (mcp.rs); the user answers the usual confirmation.
           else if (destination.startsWith("quit:")) {
-            const app = latest.current?.apps.find((a) => a.key === destination.slice(5));
-            if (app) requestQuit(app);
+            const key = destination.slice(5);
+            const app = latest.current?.apps.find((a) => a.key === key);
+            if (app) {
+              requestQuit(app);
+            } else {
+              // Hidden windows miss live ticks, so pull a fresh snapshot before giving up.
+              void ipc.snapshot().then((fresh) => {
+                const found = fresh?.apps.find((a) => a.key === key);
+                if (found) requestQuit(found);
+              });
+            }
           } else if (isTabId(destination)) {
             setPage(null);
             setTab(destination);

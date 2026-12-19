@@ -26,7 +26,7 @@ import { ipc, listenEvent } from "../lib/ipc";
 import { formatHourLabel, iconPathForKey, rankingByHour, type RankingMetric } from "../lib/ranking";
 import { buildSeries, formatAxisTime, formatHistoryValue, historyCeiling, historyUnit } from "../lib/series";
 import { SPARK_CEILING } from "../lib/spark";
-import { sectionShown, visibleSections } from "../lib/sections";
+import { visibleSections } from "../lib/sections";
 import { squarify } from "../lib/storage";
 import { subscribe } from "../lib/subscribe";
 import { useStore } from "../lib/store";
@@ -318,25 +318,47 @@ export function useTabState<T>(tab: string, field: string, initial: T): [T, (nex
   return [value, set];
 }
 
-function useInsights(): Insight[] {
+function useInsights(): { insights: Insight[]; dismiss: (id: string) => void } {
   const [list, setList] = useState<Insight[]>([]);
-  usePolling(
-    (alive) => {
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
       void ipc.insights().then((next) => {
-        if (alive()) setList(next);
+        if (alive) setList(next);
       });
-    },
-    15_000,
-    [],
-  );
-  return list;
+    };
+    load();
+    const stop = subscribe(() =>
+      listenEvent<Insight>("insight", () => {
+        if (alive) load();
+      }),
+    );
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") load();
+    }, 15_000);
+    const onShow = () => {
+      if (document.visibilityState !== "hidden") load();
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      alive = false;
+      stop();
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
+    };
+  }, []);
+  const dismiss = useCallback((id: string) => {
+    setList((prev) => prev.filter((item) => item.id !== id));
+    void ipc.dismissInsight(id);
+  }, []);
+  return { insights: list, dismiss };
 }
 
 /**
  * The watchdog's findings: fetched once, refreshed whenever the window is shown again (a hidden
  * window misses the `runaway` events the sampler sends), and updated live by those events.
  */
-function useRunaways(): RunawayVerdict[] {
+function useRunaways(): { runaways: RunawayVerdict[]; dismiss: (id: string) => void } {
   const [list, setList] = useState<RunawayVerdict[]>([]);
   useEffect(() => {
     let alive = true;
@@ -357,7 +379,11 @@ function useRunaways(): RunawayVerdict[] {
       document.removeEventListener("visibilitychange", onShow);
     };
   }, []);
-  return list;
+  const dismiss = useCallback((id: string) => {
+    setList((prev) => prev.filter((item) => item.id !== id));
+    void ipc.dismissRunaway(id);
+  }, []);
+  return { runaways: list, dismiss };
 }
 
 export function OverviewTab({ onOpenTab }: { onOpenTab: (tab: string) => void }) {
@@ -366,8 +392,9 @@ export function OverviewTab({ onOpenTab }: { onOpenTab: (tab: string) => void })
   const [range, setRange] = useTabState("overview", "range", 3600);
   const [metric, setMetric] = useTabState<AppMetric>("overview", "metric", "memory");
   const apps = useApps();
-  const insights = useInsights().filter((i) => !i.resolved);
-  const runaways = useRunaways();
+  const { insights: rawInsights, dismiss: dismissInsight } = useInsights();
+  const insights = rawInsights.filter((i) => !i.resolved);
+  const { runaways, dismiss: dismissRunaway } = useRunaways();
   if (!snapshot) return <Missing />;
 
   const cards: { metric: MetricKind; label: string; value: string; sub: string; open: string }[] = [
@@ -424,7 +451,7 @@ export function OverviewTab({ onOpenTab }: { onOpenTab: (tab: string) => void })
     {
       metric: "temperature",
       label: t("metric.temperature"),
-      value: snapshot.temperature.hottest ? formatTemp(snapshot.temperature.hottest, units) : "—",
+      value: snapshot.temperature.hottest !== null ? formatTemp(snapshot.temperature.hottest, units) : "—",
       sub:
         snapshot.temperature.sensors.length > 0
           ? `${snapshot.temperature.sensors.length} ${t("label.sensors")}`
@@ -504,11 +531,11 @@ export function OverviewTab({ onOpenTab }: { onOpenTab: (tab: string) => void })
               {insights.length === 0 ? (
                 <p className="empty">{t("overview.worthALookEmpty")}</p>
               ) : (
-                <InsightRows insights={insights} />
+                <InsightRows insights={insights} onDismiss={dismissInsight} />
               )}
             </Card>
           ),
-          runaway: <RunawayCard runaways={runaways} />,
+          runaway: <RunawayCard runaways={runaways} onDismiss={dismissRunaway} />,
           storage: (
             <Card title={t("overview.volumes")}>
               <VolumeList />
@@ -877,11 +904,10 @@ export function DiskTab() {
         </Card>
       </div>
 
-      {sectionShown(order, "today") && <TotalsCard kind="disk" />}
-
       <Sections
         order={order}
         parts={{
+          today: <TotalsCard kind="disk" />,
           volumes: (
             <Card title={t("overview.volumes")}>
               <VolumeList />
@@ -961,11 +987,10 @@ export function NetworkTab() {
         </Card>
       </div>
 
-      {sectionShown(order, "totals") && <TotalsCard kind="network" />}
-
       <Sections
         order={order}
         parts={{
+          totals: <TotalsCard kind="network" />,
           adapters: (
             <Card title={t("overview.adapters")}>
               <div className="breakdown">
@@ -1718,7 +1743,13 @@ function runawayReason(reason: RunawayReason, t: Translate, units: UnitPrefs): s
  * A click opens its detail, where the existing quit path takes over — the watchdog itself never
  * ends anything, and a dismiss keeps the app quiet for the rest of the day.
  */
-function RunawayCard({ runaways }: { runaways: RunawayVerdict[] }) {
+function RunawayCard({
+  runaways,
+  onDismiss,
+}: {
+  runaways: RunawayVerdict[];
+  onDismiss: (id: string) => void;
+}) {
   const { snapshot, t, units, openDetail } = useStore();
   return (
     <Card title={t("overview.runaway")} right={runaways.length > 0 ? <Pill tone="danger">{runaways.length}</Pill> : undefined}>
@@ -1756,7 +1787,7 @@ function RunawayCard({ runaways }: { runaways: RunawayVerdict[] }) {
                   aria-label={t("action.dismiss")}
                   onClick={(event) => {
                     event.stopPropagation();
-                    ipc.dismissRunaway(verdict.id);
+                    onDismiss(verdict.id);
                   }}
                 >
                   ×
@@ -1770,8 +1801,14 @@ function RunawayCard({ runaways }: { runaways: RunawayVerdict[] }) {
   );
 }
 
-function InsightRows({ insights }: { insights: Insight[] }) {
-  const { t, units, settings } = useStore();
+function InsightRows({
+  insights,
+  onDismiss,
+}: {
+  insights: Insight[];
+  onDismiss: (id: string) => void;
+}) {
+  const { snapshot, t, units, settings, openDetail } = useStore();
   const a = settings.alerts;
   // A figure that is not a number is a dash: an old record can carry one, and "0%" would be a
   // reading nobody took.
@@ -1820,33 +1857,47 @@ function InsightRows({ insights }: { insights: Insight[] }) {
       .join(" · ");
   return (
     <div className="rows">
-      {insights.map((insight) => (
-        <div key={insight.id} className="row insight-row">
-          <span className={`kind-dot ${insight.kind}`} />
-          <div className="row-main">
-            <span className="row-name">
-              {insight.kind === "heat" ? (
-                detail(insight)
-              ) : (
-                <>
-                  <strong>{insight.appName}</strong> {detail(insight)}
-                </>
-              )}
-            </span>
-            <span className="row-sub faint" title={new Date(insight.atMs).toLocaleString(units.locale)}>
-              {subline(insight)}
-            </span>
-          </div>
-          <button
-            className="row-quit"
-            onClick={() => {
-              ipc.dismissInsight(insight.id);
-            }}
+      {insights.map((insight) => {
+        const live = snapshot?.apps.find((a) => a.key === insight.appKey) ?? null;
+        const seed = live ? { key: live.key, name: live.name, exePath: live.exePath, kind: live.kind } : undefined;
+        return (
+          <div
+            key={insight.id}
+            className="row insight-row clickable"
+            role="button"
+            tabIndex={0}
+            onClick={() => openDetail(insight.appKey, seed)}
+            onKeyDown={(event) => event.key === "Enter" && openDetail(insight.appKey, seed)}
           >
-            ×
-          </button>
-        </div>
-      ))}
+            <span className={`kind-dot ${insight.kind}`} />
+            <div className="row-main">
+              <span className="row-name">
+                {insight.kind === "heat" ? (
+                  detail(insight)
+                ) : (
+                  <>
+                    <strong>{insight.appName}</strong> {detail(insight)}
+                  </>
+                )}
+              </span>
+              <span className="row-sub faint" title={new Date(insight.atMs).toLocaleString(units.locale)}>
+                {subline(insight)}
+              </span>
+            </div>
+            {insight.repeatCount > 1 && <Pill tone="faint">×{insight.repeatCount}</Pill>}
+            <button
+              className="row-quit"
+              aria-label={t("action.dismiss")}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDismiss(insight.id);
+              }}
+            >
+              ×
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }
