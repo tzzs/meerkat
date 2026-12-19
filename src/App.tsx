@@ -221,7 +221,7 @@ export default function App() {
         <input
           className="find"
           aria-label={t("action.search")}
-          aria-keyshortcuts="Control+F Meta+F"
+          aria-keyshortcuts="Control+F"
           placeholder={`${t("action.search")} (Ctrl+F)`}
           value={search}
           onChange={(e) => {
