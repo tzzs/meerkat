@@ -38,7 +38,7 @@
   --destructive: var(--m-danger);
   --destructive-foreground: #ffffff;
   --border: var(--line);
-  --input: var(--ring);
+  --input: var(--card-ring);
   --ring: var(--accent);
   --radius: var(--r-md);
   /* Tinted fills, named once so a component says "accent tint" instead of repeating a

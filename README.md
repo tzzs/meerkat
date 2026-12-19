@@ -138,6 +138,7 @@ No for normal use. Meerkat runs as the signed-in user and never elevates itself.
 | `audio-volumes.json` | Remembered per-app volume and mute. |
 | `startup-backups.json` | Original registry values and backup records. Shortcut copies are under `startup/backups/`. |
 | `logs/meerkat.log` | Diagnostics. Rotated at 512 KiB to `meerkat.log.1`. |
+| `app-icons/` | Cached app icons extracted from the Windows shell for app rows. |
 | `icons/` | Cached app icons used by notifications. |
 
 A folder left by the pre-rename build (`com.tzz.pulse`) is adopted on first launch for any file this build does not have. It is never overwritten or deleted.

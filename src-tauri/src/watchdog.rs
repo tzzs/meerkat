@@ -131,9 +131,8 @@ fn judge(
         if obs.memory_bytes >= thresholds.memory_ceiling_bytes {
             let window = state.memory.entry(instance).or_default();
             let keep = thresholds.memory_trend_seconds + MEMORY_SAMPLE_EVERY;
-            if sample_memory(window, now, obs.memory_bytes, keep)
-                && still_growing(window, now, thresholds.memory_trend_seconds)
-            {
+            sample_memory(window, now, obs.memory_bytes, keep);
+            if still_growing(window, now, thresholds.memory_trend_seconds) {
                 push(
                     &mut hits,
                     verdict(
@@ -491,5 +490,26 @@ mod tests {
 
         let again = watchdog.observe(&[gone], &t, T0 + 60);
         assert!(again.is_empty(), "dismissed for the rest of the day");
+    }
+
+    #[test]
+    fn memory_ceiling_verdict_does_not_flicker_between_15s_samples() {
+        let mut state = WatchState::default();
+        let t = thresholds();
+        let mut fired_at = None;
+        for sec in 0..=(t.memory_trend_seconds + 30) {
+            let bytes = t.memory_ceiling_bytes + sec * 2 * 1024 * 1024;
+            let verdicts = judge(&[obs("node", 10.0, bytes)], &mut state, &t, T0 + sec);
+            if fired_at.is_none() && !verdicts.is_empty() {
+                fired_at = Some(sec);
+            } else if let Some(first) = fired_at {
+                assert_eq!(
+                    verdicts.len(),
+                    1,
+                    "memory verdict must stay active at t+{sec} (first fired at t+{first})"
+                );
+            }
+        }
+        assert!(fired_at.is_some(), "memory ceiling verdict should have fired");
     }
 }

@@ -429,7 +429,7 @@ export function AppDetailSheet() {
             <h4 className="section-title">
               {t("label.processes")} · {processes.length || app.processCount}
             </h4>
-            <div className="divide-y divide-[var(--hairline)]">
+            <div className="divide-y divide-[var(--line)]">
               {processes.map((row) => {
                 const command = row.commandLine.join(" ");
                 return (

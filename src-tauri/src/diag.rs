@@ -495,13 +495,16 @@ fn replace_ignoring_case(haystack: &str, needle: &str, with: &str) -> String {
     let mut copied = 0;
     let mut at = 0;
     while at + pin.len() <= hay.len() {
-        if hay[at..at + pin.len()].eq_ignore_ascii_case(pin) {
+        if haystack.is_char_boundary(at)
+            && haystack.is_char_boundary(at + pin.len())
+            && hay[at..at + pin.len()].eq_ignore_ascii_case(pin)
+        {
             out.push_str(&haystack[copied..at]);
             out.push_str(with);
             at += pin.len();
             copied = at;
         } else {
-            at += 1;
+            at += haystack[at..].chars().next().map_or(1, char::len_utf8);
         }
     }
     out.push_str(&haystack[copied..]);
@@ -736,5 +739,18 @@ mod tests {
         // replaces never sees them.
         let needles: Vec<(String, &str)> = Vec::new();
         assert_eq!(redact("an example", &needles), "an example");
+    }
+
+    #[test]
+    fn redact_handles_non_ascii_usernames_without_panicking() {
+        let needles = vec![
+            (r"C:\Users\张三".to_string(), "<home>"),
+            ("张三".to_string(), "<user>"),
+        ];
+        assert_eq!(
+            redact(r"failed to open C:\Users\张三\AppData\foo 张三", &needles),
+            r"failed to open <home>\AppData\foo <user>"
+        );
+        assert_eq!(replace_ignoring_case("中文路径—测试", "abc", "<x>"), "中文路径—测试");
     }
 }

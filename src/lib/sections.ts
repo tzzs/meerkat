@@ -14,12 +14,13 @@ export const TAB_SECTIONS: Readonly<Record<string, readonly string[]>> = {
   history: ["timeline", "ranking", "events"],
   cpu: ["perCore", "history", "apps"],
   memory: ["breakdown", "history", "apps"],
-  disk: ["volumes", "storageMap", "history", "apps"],
-  network: ["adapters", "history", "connections"],
+  disk: ["today", "volumes", "storageMap", "history", "apps"],
+  network: ["totals", "adapters", "history", "ports", "connections"],
   gpu: ["adapters", "apps", "history"],
   battery: ["power", "history"],
   sound: ["output", "apps", "input"],
   bluetooth: ["devices"],
+  perf: ["setup", "live", "history"],
 };
 
 function defaultOrder(tab: string): readonly string[] {

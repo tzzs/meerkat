@@ -272,6 +272,7 @@ impl Sampler {
 
         let taken_at_ms = now_ms();
         self.roll_day(taken_at_ms, elapsed, &disk, &network);
+        self.machine.uptime_seconds = System::uptime();
 
         Snapshot {
             taken_at_ms,
@@ -310,10 +311,12 @@ impl Sampler {
     /// Restores the running totals of the local day Meerkat is starting in, so "today" survives
     /// a restart instead of counting from zero again while still saying "since midnight".
     pub fn restore_day(&mut self, day: i64, totals: crate::daily::DayTotals) {
-        if day != local_day(now_ms()) {
+        let now = now_ms();
+        if day != local_day(now) {
             return;
         }
         self.day = day;
+        self.day_key = day_key(now);
         self.day_read = totals.read;
         self.day_write = totals.write;
         self.day_down = totals.download;
@@ -1471,5 +1474,49 @@ mod tests {
         assert_eq!(pagefile_used_bytes(10_000, -0.1), 0);
         assert_eq!(pagefile_used_bytes(10_000, f64::NAN), 0);
         assert_eq!(pagefile_used_bytes(0, 50.0), 0, "no page file, nothing in it");
+    }
+
+    #[test]
+    fn restore_day_preserves_totals_across_the_first_roll_day_tick() {
+        let mut sampler = Sampler::new();
+        let now = now_ms();
+        let today = local_day(now);
+        sampler.restore_day(
+            today,
+            crate::daily::DayTotals {
+                read: 1_000,
+                write: 2_000,
+                download: 3_000,
+                upload: 4_000,
+            },
+        );
+        let disk = DiskMetric {
+            read_bytes_per_second: 100.0,
+            write_bytes_per_second: 200.0,
+            read_bytes_today: 0,
+            write_bytes_today: 0,
+            volumes: vec![],
+            history_read: vec![],
+            history_write: vec![],
+            availability: Availability::Ok,
+        };
+        let net = NetworkMetric {
+            download_bytes_per_second: 300.0,
+            upload_bytes_per_second: 400.0,
+            download_bytes_today: 0,
+            upload_bytes_today: 0,
+            connections: 0,
+            adapters: vec![],
+            listening: vec![],
+            history_download: vec![],
+            history_upload: vec![],
+        };
+        sampler.roll_day(now, 1.0, &disk, &net);
+        let (day, totals) = sampler.day_totals();
+        assert_eq!(day, today);
+        assert_eq!(totals.read, 1_100);
+        assert_eq!(totals.write, 2_200);
+        assert_eq!(totals.download, 3_300);
+        assert_eq!(totals.upload, 4_400);
     }
 }

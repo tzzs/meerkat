@@ -138,6 +138,7 @@ Meerkat 默认注册为登录时启动。可以在设置里关掉。从登录项
 | `audio-volumes.json` | 记住的每应用音量和静音状态。 |
 | `startup-backups.json` | 启动项的原始注册表值和备份记录。快捷方式副本放在 `startup/backups/`。 |
 | `logs/meerkat.log` | 诊断日志。超过 512 KiB 后轮转为 `meerkat.log.1`。 |
+| `app-icons/` | 从 Windows Shell 提取并缓存的应用图标，用于应用列表。 |
 | `icons/` | 通知使用的应用图标缓存。 |
 
 改名前的版本（`com.tzz.pulse`）留下的文件夹会在第一次启动时被采用，只复制当前版本还没有的文件。原文件夹不会被覆盖，也不会被删除。

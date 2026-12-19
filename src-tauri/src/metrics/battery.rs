@@ -30,7 +30,15 @@ pub fn live() -> LivePower {
             remaining_seconds: None,
         };
     }
-    let no_battery = status.BatteryFlag & 8 != 0;
+    parse_power_status(&status)
+}
+
+fn parse_power_status(status: &SYSTEM_POWER_STATUS) -> LivePower {
+    // Win32 SYSTEM_POWER_STATUS.BatteryFlag:
+    //   1 = High, 2 = Low, 4 = Critical, 8 = Charging, 128 = No system battery, 255 = Unknown.
+    let flag = status.BatteryFlag;
+    let unknown = flag == 255;
+    let no_battery = !unknown && (flag & 128 != 0);
     let charge = if status.BatteryLifePercent == 255 {
         None
     } else {
@@ -45,8 +53,8 @@ pub fn live() -> LivePower {
         has_battery: !no_battery && status.BatteryLifePercent != 255,
         on_ac_power: status.ACLineStatus != 0,
         charge_percent: charge,
-        is_charging: status.BatteryFlag & 4 != 0,
-        is_critical: status.BatteryFlag & 2 != 0,
+        is_charging: !unknown && (flag & 8 != 0),
+        is_critical: !unknown && (flag & 4 != 0),
         remaining_seconds: remaining,
     }
 }
@@ -644,5 +652,52 @@ mod tests {
         let reader = HealthReader::default();
         assert_eq!(reader.poll(false), Health::default());
         assert!(!lock(&reader.slot).in_flight);
+    }
+
+    #[test]
+    fn battery_flags_decode_charging_critical_desktop_and_unknown() {
+        let mut charging = SYSTEM_POWER_STATUS::default();
+        charging.ACLineStatus = 1;
+        charging.BatteryFlag = 8 | 1; // Charging + High
+        charging.BatteryLifePercent = 82;
+        charging.BatteryLifeTime = u32::MAX;
+        let parsed = parse_power_status(&charging);
+        assert!(parsed.has_battery, "a charging laptop still has a battery");
+        assert!(parsed.on_ac_power);
+        assert!(parsed.is_charging);
+        assert!(!parsed.is_critical);
+        assert_eq!(parsed.charge_percent, Some(82.0));
+        assert_eq!(parsed.remaining_seconds, None);
+
+        let mut critical = SYSTEM_POWER_STATUS::default();
+        critical.ACLineStatus = 0;
+        critical.BatteryFlag = 4 | 2; // Critical + Low
+        critical.BatteryLifePercent = 4;
+        critical.BatteryLifeTime = 600;
+        let parsed = parse_power_status(&critical);
+        assert!(parsed.has_battery);
+        assert!(!parsed.is_charging);
+        assert!(parsed.is_critical);
+        assert_eq!(parsed.remaining_seconds, Some(600));
+
+        let mut desktop = SYSTEM_POWER_STATUS::default();
+        desktop.ACLineStatus = 1;
+        desktop.BatteryFlag = 128; // No system battery
+        desktop.BatteryLifePercent = 255;
+        desktop.BatteryLifeTime = u32::MAX;
+        let parsed = parse_power_status(&desktop);
+        assert!(!parsed.has_battery);
+        assert!(!parsed.is_charging);
+        assert!(!parsed.is_critical);
+
+        let mut unknown = SYSTEM_POWER_STATUS::default();
+        unknown.ACLineStatus = 1;
+        unknown.BatteryFlag = 255;
+        unknown.BatteryLifePercent = 255;
+        unknown.BatteryLifeTime = u32::MAX;
+        let parsed = parse_power_status(&unknown);
+        assert!(!parsed.has_battery);
+        assert!(!parsed.is_charging, "unknown 255 must not set charging bit");
+        assert!(!parsed.is_critical, "unknown 255 must not set critical bit");
     }
 }

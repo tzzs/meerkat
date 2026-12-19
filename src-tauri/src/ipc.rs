@@ -186,6 +186,14 @@ pub fn settings_set(state: State<'_, AppState>, app: AppHandle, next: Settings) 
     if previous.start_at_login != saved.start_at_login {
         crate::autostart::apply(&app, saved.start_at_login);
     }
+    if previous.mcp_enabled != saved.mcp_enabled {
+        state
+            .mcp_enabled
+            .store(saved.mcp_enabled, std::sync::atomic::Ordering::Relaxed);
+        if saved.mcp_enabled {
+            crate::mcp::start(app.clone());
+        }
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_skip_taskbar(!saved.show_in_taskbar);
     }
