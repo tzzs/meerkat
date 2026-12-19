@@ -70,9 +70,24 @@ fn from_script(script: &Path, has_marker: &dyn Fn(&Path) -> bool, home: Option<&
         if lower[..at].contains("\\_npx\\") || lower[..at].contains("\\dlx\\") {
             return package_dir(&text[at + "\\node_modules\\".len()..]).map(|package| owner.join("node_modules").join(package));
         }
-        return (has_marker(&owner) && Some(owner.as_path()) != home).then_some(owner);
+        return (has_marker(&owner) && !is_home(&owner, home)).then_some(owner);
     }
     nearest_marked(script.parent()?, has_marker, home)
+}
+
+/// Case-insensitive Windows path comparison for the home-folder guard so drive/letter casing
+/// differences (`c:\users\me` vs `C:\Users\me`) cannot bypass it.
+fn is_home(path: &Path, home: Option<&Path>) -> bool {
+    let Some(home) = home else { return false };
+    let a = path.to_string_lossy();
+    let b = home.to_string_lossy();
+    let a = a.trim_end_matches(['\\', '/']);
+    let b = b.trim_end_matches(['\\', '/']);
+    a.len() == b.len()
+        && a.bytes().zip(b.bytes()).all(|(x, y)| {
+            let norm = |c: u8| if c == b'/' { b'\\' } else { c.to_ascii_lowercase() };
+            norm(x) == norm(y)
+        })
 }
 
 /// Resolves `.` and `..` and doubled separators without touching the disk. npm's shims start
@@ -113,7 +128,7 @@ fn nearest_marked(start: &Path, has_marker: &dyn Fn(&Path) -> bool, home: Option
     for _ in 0..MAX_LEVELS {
         let here = dir?;
         // The home folder often holds a stray package.json or .git; it is not a project.
-        if Some(here) == home || here.parent().is_none() {
+        if is_home(here, home) || here.parent().is_none() {
             return None;
         }
         if has_marker(here) {
@@ -205,6 +220,28 @@ mod tests {
         let marked = projects(&[HOME, r"C:\"]);
         assert_eq!(project_root(&args(&["node.exe"]), Some(HOME), &marked, Some(Path::new(HOME))), None);
         assert_eq!(project_root(&args(&["node.exe", r"C:\x.js"]), Some(r"C:\"), &marked, None), None);
+    }
+
+    #[test]
+    fn home_folder_guard_is_case_insensitive_on_windows() {
+        let home_lower = r"c:\users\me";
+        let home_upper = r"C:\USERS\ME";
+        let marked = |dir: &Path| dir.to_string_lossy().eq_ignore_ascii_case(HOME);
+        // Script inside home's node_modules with differing drive/case must still be rejected.
+        assert_eq!(
+            project_root(
+                &args(&["node.exe", r"c:\users\me\node_modules\vite\bin\vite.js"]),
+                Some(home_lower),
+                &marked,
+                Some(Path::new(HOME)),
+            ),
+            None
+        );
+        // CWD in home with uppercase casing must also be rejected by nearest_marked.
+        assert_eq!(
+            project_root(&args(&["node.exe"]), Some(home_upper), &marked, Some(Path::new(HOME))),
+            None
+        );
     }
 
     #[test]

@@ -291,8 +291,16 @@ fn apps(state: &AppState, args: &Value) -> Result<Value, String> {
     Ok(json!({ "apps": list.iter().take(limit).map(|a| app_json(a, cores)).collect::<Vec<_>>(), "totalApps": s.apps.len() }))
 }
 
+fn parse_port(args: &Value) -> Result<u16, String> {
+    let raw = args["port"].as_u64().ok_or("port is required")?;
+    if !(1..=65535).contains(&raw) {
+        return Err(format!("port must be between 1 and 65535 (got {raw})"));
+    }
+    Ok(raw as u16)
+}
+
 fn port(state: &AppState, args: &Value) -> Result<Value, String> {
-    let wanted = args["port"].as_u64().ok_or("port is required")? as u16;
+    let wanted = parse_port(args)?;
     let s = latest(state)?;
     let processes = state.processes.read().unwrap_or_else(|p| p.into_inner());
     let holders: Vec<Value> = s
@@ -495,14 +503,19 @@ pub fn redact(args: &[String]) -> String {
                 }
             }
         }
-        // ?token=… and &key=… in a query string.
+        // ?token=… and &key=… in a query string (mask every occurrence in the argument).
         for word in ["token=", "key=", "secret=", "password="] {
             // ASCII lowering keeps byte offsets where they are, which a full lowering of
             // non-Latin text would not.
-            if let Some(at) = text.to_ascii_lowercase().find(word) {
-                let start = at + word.len();
+            let mut cursor = 0;
+            while cursor < text.len() {
+                let Some(rel) = text[cursor..].to_ascii_lowercase().find(word) else {
+                    break;
+                };
+                let start = cursor + rel + word.len();
                 let end = text[start..].find(['&', ' ', '"']).map_or(text.len(), |e| start + e);
                 text.replace_range(start..end, "***");
+                cursor = start + 3;
             }
         }
         out.push(text);
@@ -697,7 +710,28 @@ mod tests {
         assert_eq!(redact(&args(&["app.exe", "--password", "hunter2", "x"])), "app.exe --password *** x");
         assert_eq!(redact(&args(&["git", "https://me:pat_123@github.com/o/r"])), "git https://me:***@github.com/o/r");
         assert_eq!(redact(&args(&["curl", "https://api.x/y?key=SECRET&page=2"])), "curl https://api.x/y?key=***&page=2");
+        assert_eq!(
+            redact(&args(&["curl", "https://api.x/y?key=secret1&key=secret2"])),
+            "curl https://api.x/y?key=***&key=***",
+            "every occurrence of key= in a single argument must be masked"
+        );
+        assert_eq!(
+            redact(&args(&["curl", "https://api.x/y?page=1&TOKEN=t1&token=t2&secret=s1&SECRET=s2&password=p1&password=p2"])),
+            "curl https://api.x/y?page=1&TOKEN=***&token=***&secret=***&SECRET=***&password=***&password=***"
+        );
         assert_eq!(redact(&args(&["node.exe", "vite.js", "--port", "1420"])), "node.exe vite.js --port 1420", "nothing to hide");
+    }
+
+    #[test]
+    fn port_validation_rejects_out_of_range_values() {
+        assert_eq!(parse_port(&json!({ "port": 1 })), Ok(1));
+        assert_eq!(parse_port(&json!({ "port": 8080 })), Ok(8080));
+        assert_eq!(parse_port(&json!({ "port": 65535 })), Ok(65535));
+        assert!(parse_port(&json!({ "port": 0 })).is_err());
+        assert!(parse_port(&json!({ "port": 65536 })).is_err());
+        assert!(parse_port(&json!({ "port": 70000 })).is_err());
+        assert!(parse_port(&json!({ "port": -1 })).is_err());
+        assert!(parse_port(&json!({})).is_err());
     }
 
     #[test]

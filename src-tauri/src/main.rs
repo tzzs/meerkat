@@ -35,7 +35,7 @@ mod watchdog;
 mod wsl;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
@@ -194,7 +194,7 @@ fn run() -> tauri::Result<()> {
                 settings_saving: Mutex::new(()),
                 history: Mutex::new(History::open(&app_data)),
                 daily: Mutex::new(Daily::open(&app_data)),
-                processes: RwLock::new(Vec::new()),
+                processes: RwLock::new(Arc::new(Vec::new())),
                 watcher: Mutex::new(Watcher::open(&app_data)),
                 app_history: Mutex::new(apphistory::AppHistory::open(&app_data)),
                 rules: Mutex::new(rules::Rules::open(&app_data)),
@@ -375,6 +375,9 @@ fn spawn_sampler(app: AppHandle) {
             let mut keep_awake = false;
             // What the watchdog last sent to the frontend, so it only emits when the list moves.
             let mut last_runaway: Vec<crate::models::RunawayVerdict> = Vec::new();
+            // TTL cache for project folder existence checks so the 1s sampler loop never
+            // synchronously pounds NTFS or slow network shares on every tick.
+            let mut dir_cache = DirExistsCache::new();
             loop {
                 let mut snapshot = sampler.sample();
                 let elapsed = last_sample.elapsed().as_secs_f64();
@@ -401,7 +404,7 @@ fn spawn_sampler(app: AppHandle) {
 
                 *state.latest.write().unwrap_or_else(|p| p.into_inner()) = Some(snapshot.clone());
                 perf::record(&state, &snapshot);
-                *state.processes.write().unwrap_or_else(|p| p.into_inner()) = sampler.processes().to_vec();
+                *state.processes.write().unwrap_or_else(|p| p.into_inner()) = sampler.processes_arc();
                 state.history.lock().unwrap_or_else(|p| p.into_inner()).record(&snapshot);
                 {
                     let (day, totals) = sampler.day_totals();
@@ -458,7 +461,7 @@ fn spawn_sampler(app: AppHandle) {
                                 project_exists: p
                                     .project
                                     .as_deref()
-                                    .is_some_and(|dir| std::path::Path::new(dir).is_dir()),
+                                    .is_some_and(|dir| dir_cache.is_dir(dir)),
                                 listening: listening.contains(&p.pid),
                                 paused: app.control.paused,
                                 muted: app.control.mute_alerts,
@@ -487,6 +490,46 @@ fn spawn_sampler(app: AppHandle) {
             }
         })
         .expect("the sampler thread must start");
+}
+
+const DIR_EXISTS_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+const DIR_CACHE_PRUNE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
+struct DirExistsCache {
+    entries: std::collections::HashMap<String, (std::time::Instant, bool)>,
+    last_prune: std::time::Instant,
+}
+
+impl DirExistsCache {
+    fn new() -> Self {
+        Self {
+            entries: std::collections::HashMap::new(),
+            last_prune: std::time::Instant::now(),
+        }
+    }
+
+    fn is_dir(&mut self, dir: &str) -> bool {
+        let now = std::time::Instant::now();
+        self.is_dir_at(dir, now, |p| std::path::Path::new(p).is_dir())
+    }
+
+    fn is_dir_at(&mut self, dir: &str, now: std::time::Instant, check: impl FnOnce(&str) -> bool) -> bool {
+        if let Some(&(checked_at, exists)) = self.entries.get(dir) {
+            if now.saturating_duration_since(checked_at) < DIR_EXISTS_TTL {
+                return exists;
+            }
+        }
+        let exists = check(dir);
+        self.entries.insert(dir.to_string(), (now, exists));
+        if now.saturating_duration_since(self.last_prune) >= DIR_CACHE_PRUNE_INTERVAL
+            || self.entries.len() > 512
+        {
+            self.entries
+                .retain(|_, (checked_at, _)| now.saturating_duration_since(*checked_at) < DIR_EXISTS_TTL);
+            self.last_prune = now;
+        }
+        exists
+    }
 }
 
 /// Nothing open means nothing to refresh at 1 Hz; on battery the Mac version halves its
@@ -789,7 +832,8 @@ mod autostart {
 
 #[cfg(test)]
 mod tests {
-    use super::tick_ms;
+    use super::{tick_ms, DirExistsCache, DIR_CACHE_PRUNE_INTERVAL, DIR_EXISTS_TTL};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn the_sampler_slows_down_when_nothing_is_on_screen_and_again_on_battery() {
@@ -797,5 +841,42 @@ mod tests {
         assert_eq!(tick_ms(false, true), 2000, "no window to feed");
         assert_eq!(tick_ms(true, false), 2000, "on battery");
         assert_eq!(tick_ms(false, false), 4000);
+    }
+
+    #[test]
+    fn dir_exists_cache_respects_ttl_and_prunes_stale_entries() {
+        let t0 = Instant::now();
+        let mut cache = DirExistsCache {
+            entries: std::collections::HashMap::new(),
+            last_prune: t0,
+        };
+        let mut calls = 0u32;
+
+        // First lookup calls the filesystem check.
+        assert!(cache.is_dir_at(r"E:\work\app", t0, |_| {
+            calls += 1;
+            true
+        }));
+        assert_eq!(calls, 1);
+
+        // Within TTL, cached value is reused without hitting the filesystem.
+        assert!(cache.is_dir_at(r"E:\work\app", t0 + Duration::from_secs(9), |_| {
+            calls += 1;
+            false
+        }));
+        assert_eq!(calls, 1);
+
+        // Once TTL elapses, it re-checks.
+        assert!(!cache.is_dir_at(r"E:\work\app", t0 + DIR_EXISTS_TTL, |_| {
+            calls += 1;
+            false
+        }));
+        assert_eq!(calls, 2);
+
+        // Periodic pruning removes expired entries.
+        let t_later = t0 + DIR_CACHE_PRUNE_INTERVAL + DIR_EXISTS_TTL;
+        assert!(cache.is_dir_at(r"E:\work\fresh", t_later, |_| true));
+        assert!(!cache.entries.contains_key(r"E:\work\app"));
+        assert!(cache.entries.contains_key(r"E:\work\fresh"));
     }
 }

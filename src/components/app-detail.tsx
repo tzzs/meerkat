@@ -33,10 +33,15 @@ function useProcesses(key: string | null): ProcessRow[] {
     let alive = true;
     const load = () => void ipc.appProcesses(key).then((next) => alive && next.length > 0 && setRows(next));
     load();
-    const timer = window.setInterval(load, 1500);
+    const tick = () => {
+      if (document.visibilityState !== "hidden") load();
+    };
+    const timer = window.setInterval(tick, 1500);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
     };
   }, [key]);
   return rows;

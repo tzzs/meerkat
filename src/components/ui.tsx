@@ -128,17 +128,17 @@ export function Stat({
  * used to be drawn flattened against the old ceiling.
  */
 export function useHeldCeiling(observed: number, holdSamples = 6): number {
-  const held = useRef<HeldCeiling | null>(null);
-  if (held.current === null) held.current = { ceiling: niceCeiling(observed), below: 0 };
-  const [ceiling, setCeiling] = useState(held.current.ceiling);
+  const current = niceCeiling(observed);
+  const [held, setHeld] = useState<HeldCeiling>(() => ({ ceiling: current, below: 0 }));
 
   useEffect(() => {
-    const next = holdCeiling(held.current ?? { ceiling: niceCeiling(observed), below: 0 }, observed, holdSamples);
-    held.current = next;
-    setCeiling(next.ceiling);
+    setHeld((prev) => {
+      const next = holdCeiling(prev, observed, holdSamples);
+      return next.ceiling === prev.ceiling && next.below === prev.below ? prev : next;
+    });
   }, [observed, holdSamples]);
 
-  return Math.max(ceiling, niceCeiling(observed));
+  return Math.max(held.ceiling, current);
 }
 
 /**
@@ -797,9 +797,9 @@ export function AppTable({
   // The list scrolls with the page rather than in its own box, so the virtualiser needs
   // the distance between the scroller's top and the list's top. That distance is only
   // stable while everything above the list keeps its height, and the cards above do move
-  // (an insight row appears, a graph reflows when the window resizes), so the margin is
-  // re-read after every render and on scroll as well as on resize. A stale margin would
-  // shift the whole rendered block off the rows the user is actually looking at.
+  // (an insight row appears, a graph reflows when the window resizes). Observing the list,
+  // the `.content` scroller, and its content stack catches layout shifts without forcing a
+  // synchronous `getBoundingClientRect()` on every 1-second metrics tick.
   const listRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLElement | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
@@ -837,6 +837,9 @@ export function AppTable({
     };
     const observer = new ResizeObserver(measure);
     if (listRef.current) observer.observe(listRef.current);
+    observer.observe(scroller);
+    const stack = scroller.firstElementChild;
+    if (stack && stack !== listRef.current) observer.observe(stack);
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       if (frame) cancelAnimationFrame(frame);
@@ -844,10 +847,6 @@ export function AppTable({
       observer.disconnect();
     };
   }, [scrollEl, measure]);
-
-  // Everything above the list can change height as the snapshot updates, and that does not
-  // resize the list itself, so the margin is re-read after each render rather than cached.
-  useEffect(measure);
 
   const virtualizer = useVirtualizer({
     count: rows.length,

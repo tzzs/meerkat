@@ -203,7 +203,7 @@ impl Watcher {
                     if let Some(busiest) = snapshot
                         .apps
                         .iter()
-                        .filter(|a| a.cpu_percent > 1.0)
+                        .filter(|a| !muted.contains(&a.key) && a.cpu_percent > 1.0)
                         .max_by(|a, b| a.cpu_percent.total_cmp(&b.cpu_percent))
                     {
                         hits.push(Hit {
@@ -219,6 +219,8 @@ impl Watcher {
             } else {
                 self.heat_since = None;
             }
+        } else {
+            self.heat_since = None;
         }
 
         let traffic =
@@ -229,7 +231,7 @@ impl Watcher {
                 if let Some(top) = snapshot
                     .apps
                     .iter()
-                    .filter(|a| a.connections > 0)
+                    .filter(|a| !muted.contains(&a.key) && a.connections > 0)
                     .max_by_key(|a| a.connections)
                 {
                     hits.push(Hit {
@@ -341,7 +343,10 @@ impl Watcher {
             let _ = fs::create_dir_all(parent);
         }
         if let Ok(raw) = serde_json::to_string(&self.insights) {
-            let _ = fs::write(&self.path, raw);
+            let tmp = self.path.with_extension("json.tmp");
+            if fs::write(&tmp, raw).is_ok() {
+                let _ = fs::rename(&tmp, &self.path);
+            }
         }
     }
 }
@@ -957,5 +962,78 @@ mod tests {
         );
         // Under the threshold.
         assert_eq!(memory_growth(&window(&[(0, 0), (300, GIB / 4), (600, GIB / 2)]), GIB), None);
+    }
+
+    #[test]
+    fn muted_apps_are_suppressed_for_heat_and_heavy_network() {
+        let dir = temp_dir("muted-heat-net");
+        let _ = fs::remove_dir_all(&dir);
+        let mut watcher = Watcher::open(&dir);
+        let settings = Settings {
+            alerts: AlertThresholds {
+                enabled: true,
+                cpu_percent: 100.0,
+                memory_grow_bytes: u64::MAX,
+                disk_bytes_per_second: 1e15,
+                network_bytes_per_second: 1_000_000.0,
+                sustained_seconds: 5,
+            },
+            ..Settings::default()
+        };
+
+        let mut muted_app = app("obs", 50.0);
+        muted_app.connections = 40;
+        let mut shot = snapshot_of(vec![muted_app], 8);
+        shot.temperature.hottest = Some(92.0);
+        shot.network.download_bytes_per_second = 5_000_000.0;
+
+        let muted: HashSet<String> = ["obs".to_string()].into_iter().collect();
+        // Sustain past both network (5s) and heat (60s): muted app must not fire either alert.
+        assert!(watcher.evaluate_at(&shot, &settings, &muted, DAY_ONE).is_empty());
+        let fired = watcher.evaluate_at(&shot, &settings, &muted, DAY_ONE + 65);
+        assert!(fired.is_empty(), "muted app should be suppressed for Heat and HeavyNetwork: {fired:?}");
+
+        // Adding an unmuted app lets Heat and HeavyNetwork attribute to the unmuted app instead.
+        let mut other = app("browser", 10.0);
+        other.connections = 5;
+        shot.apps.push(other);
+        assert!(watcher.evaluate_at(&shot, &settings, &muted, DAY_ONE + 100).is_empty());
+        let fired = watcher.evaluate_at(&shot, &settings, &muted, DAY_ONE + 165);
+        assert!(fired.iter().any(|i| i.kind == InsightKind::Heat && i.app_key == "browser"));
+        assert!(fired.iter().any(|i| i.kind == InsightKind::HeavyNetwork && i.app_key == "browser"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn heat_timer_resets_when_temperature_reading_disappears() {
+        let dir = temp_dir("heat-none-reset");
+        let _ = fs::remove_dir_all(&dir);
+        let mut watcher = Watcher::open(&dir);
+        let settings = alert_settings();
+
+        let mut hot = snapshot_of(vec![app("compiler", 50.0)], 8);
+        hot.temperature.hottest = Some(90.0);
+        let mut missing = snapshot_of(vec![app("compiler", 50.0)], 8);
+        missing.temperature.hottest = None;
+
+        // Heat starts at t = DAY_ONE.
+        assert!(watcher.evaluate_at(&hot, &settings, &Default::default(), DAY_ONE).is_empty());
+        assert_eq!(watcher.heat_since, Some(DAY_ONE));
+
+        // Sensor reading disappears -> heat_since must reset to None.
+        assert!(watcher.evaluate_at(&missing, &settings, &Default::default(), DAY_ONE + 30).is_empty());
+        assert_eq!(watcher.heat_since, None);
+
+        // Reading returns at DAY_ONE + 65: must NOT fire immediately because the 60s window restarted.
+        assert!(watcher.evaluate_at(&hot, &settings, &Default::default(), DAY_ONE + 65).is_empty());
+        assert_eq!(watcher.heat_since, Some(DAY_ONE + 65));
+
+        // After a full uninterrupted 60s from DAY_ONE + 65, it fires.
+        let fired = watcher.evaluate_at(&hot, &settings, &Default::default(), DAY_ONE + 125);
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].kind, InsightKind::Heat);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -8,8 +8,9 @@ src-tauri/gen/schemas/
 .idea/
 .vscode/
 shots/
-build.log
-dev.log
+.agents/
+.claude/
+.shots-data-before/
 probe-nvml/
 probe-audio/
 probe-icons/

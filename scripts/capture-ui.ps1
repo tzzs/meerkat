@@ -1,4 +1,4 @@
-param([string]$Url = "http://localhost:1420/?tab=memory", [string]$Out = (Join-Path (Split-Path $PSScriptRoot) "shots\tab.png"), [int]$Wait = 6)
+param([string]$Url = "http://localhost:1420/?tab=memory", [string]$Out = (Join-Path (Split-Path $PSScriptRoot) "shots\tab.png"), [int]$Wait = 6, [int]$Win = 1200, [int]$Hit = 800)
 $edge = @("C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "C:\Program Files\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $edge) { Write-Output "edge not found"; exit 1 }
 $profile = Join-Path $env:TEMP "meerkat-ui-profile"

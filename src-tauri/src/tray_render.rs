@@ -13,8 +13,9 @@
 //! Deriving alpha from the brightness of coloured text, as this file used to, made dark ink on a
 //! light taskbar 12 % opaque and the graph pen about 40 %.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use windows::core::PCWSTR;
@@ -52,7 +53,7 @@ pub struct Rendered {
     pub height: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Layout {
     Value,
     Graph,
@@ -176,8 +177,94 @@ struct Area {
     h: i32,
 }
 
+/// Maximum number of rendered tray icons kept in the frame cache.
+const FRAME_CACHE_CAP: usize = 128;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FrameKey {
+    size: i32,
+    layout: Layout,
+    light_bar: bool,
+    hue: (u8, u8, u8),
+    label: String,
+    caption: Option<String>,
+    quantized_series: Vec<i16>,
+    range_bits: (u64, u64),
+}
+
+static FRAME_CACHE: LazyLock<Mutex<HashMap<FrameKey, Arc<[u8]>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn norm_f64_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0.0f64.to_bits()
+    } else if value.is_nan() {
+        f64::NAN.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
+/// Quantizes the last `WINDOW_SAMPLES` finite points of `series` to integer pixel Y coordinates
+/// (`0..=size`) for `range`, so tiny floating-point jitter that maps to the same pixels reuses
+/// the cached RGBA bitmap without touching GDI.
+fn quantize_series(series: &[f64], range: (f64, f64), size: i32) -> Vec<i16> {
+    let kept = series.len().min(WINDOW_SAMPLES);
+    let tail = &series[series.len() - kept..];
+    let (low, high) = range;
+    let span = (high - low).max(f64::EPSILON);
+    let scale = size as f64;
+    tail.iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .map(|v| {
+            let level = ((v - low) / span).clamp(0.0, 1.0);
+            ((1.0 - level) * scale).round() as i16
+        })
+        .collect()
+}
+
+fn frame_key(frame: &Frame, size: i32) -> FrameKey {
+    FrameKey {
+        size,
+        layout: frame.layout,
+        light_bar: frame.light_bar,
+        hue: frame.hue,
+        label: frame.label.trim().to_string(),
+        caption: frame.caption.map(str::to_string),
+        quantized_series: quantize_series(frame.series, frame.range, size),
+        range_bits: (norm_f64_bits(frame.range.0), norm_f64_bits(frame.range.1)),
+    }
+}
+
 pub fn render(frame: &Frame) -> Rendered {
     let size = frame.size.clamp(16, 64);
+    let key = frame_key(frame, size);
+    if let Some(cached) = FRAME_CACHE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return Rendered {
+            rgba: cached.to_vec(),
+            width: size as u32,
+            height: size as u32,
+        };
+    }
+
+    let rendered = render_uncached(frame, size);
+    {
+        let mut cache = FRAME_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+        if cache.len() >= FRAME_CACHE_CAP && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache.insert(key, Arc::from(rendered.rgba.as_slice()));
+    }
+    rendered
+}
+
+fn render_uncached(frame: &Frame, size: i32) -> Rendered {
     let side = size as usize;
     let mut text_layer = vec![0u8; side * side];
     let mut mark_layer = vec![0u8; side * side];
@@ -1047,5 +1134,71 @@ mod tests {
         let path = std::env::temp_dir().join("meerkat-tray-samples.png");
         sheet.save(&path).expect("the temp directory is writable");
         println!("tray samples: {}", path.display());
+    }
+
+    #[test]
+    fn frame_cache_returns_identical_rgba_and_accelerates_hot_loop() {
+        let base_series: Vec<f64> = (0..60).map(|i| 25.0 + (i % 10) as f64 * 5.0).collect();
+        // Tiny sub-pixel jitter that quantizes to identical integer Y coordinates.
+        let jittered_series: Vec<f64> = base_series.iter().map(|v| v + 0.001).collect();
+
+        let f1 = Frame {
+            label: "42",
+            caption: Some("C"),
+            series: &base_series,
+            range: (0.0, 100.0),
+            hue: GREEN,
+            layout: Layout::Both,
+            light_bar: false,
+            size: 24,
+        };
+        let f2 = Frame { series: &jittered_series, ..f1 };
+
+        // (a) Repeated and quantized-equivalent frames return byte-identical RGBA.
+        let first = render(&f1);
+        let second = render(&f1);
+        let jittered = render(&f2);
+        assert_eq!(first.rgba, second.rgba, "cached render must be byte-identical");
+        assert_eq!(
+            first.rgba, jittered.rgba,
+            "sub-pixel jitter mapping to the same quantized Y hits cache"
+        );
+        assert_eq!((first.width, first.height), (24, 24));
+
+        // (b) Measure cold GDI renders vs 200 cached renders.
+        const COLD_ITERS: u32 = 10;
+        let cold_start = Instant::now();
+        for _ in 0..COLD_ITERS {
+            let out = render_uncached(&f1, 24);
+            std::hint::black_box(out.rgba.len());
+        }
+        let cold_per_frame = cold_start.elapsed().as_secs_f64() / COLD_ITERS as f64;
+
+        const CACHED_ITERS: u32 = 200;
+        let cached_start = Instant::now();
+        for _ in 0..CACHED_ITERS {
+            let out = render(&f1);
+            std::hint::black_box(out.rgba.len());
+        }
+        let cached_per_frame = cached_start.elapsed().as_secs_f64() / CACHED_ITERS as f64;
+
+        let speedup = cold_per_frame / cached_per_frame.max(1e-12);
+        println!(
+            "tray_render cache speedup: {speedup:.1}x (cold={:.1}us, cached={:.2}us)",
+            cold_per_frame * 1e6,
+            cached_per_frame * 1e6,
+        );
+        assert!(
+            speedup > 10.0,
+            "expected cached render to be dramatically faster than cold GDI render, got {speedup:.1}x"
+        );
+
+        // Cache stays bounded at <= FRAME_CACHE_CAP even under >128 distinct frames.
+        for i in 0..(FRAME_CACHE_CAP + 32) {
+            let lbl = format!("{i}");
+            let _ = render(&Frame { label: &lbl, ..f1 });
+        }
+        let len = FRAME_CACHE.lock().unwrap_or_else(|p| p.into_inner()).len();
+        assert!(len <= FRAME_CACHE_CAP, "cache size {len} exceeded cap {FRAME_CACHE_CAP}");
     }
 }
