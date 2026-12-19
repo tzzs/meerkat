@@ -1,7 +1,7 @@
 //! Performance sessions as one state machine: idle -> recording -> reported. One store owns the
 //! sessions file, so the sampler and IPC commands cannot interleave writes to it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -66,6 +66,8 @@ pub struct Store {
     sessions: Vec<PerfSession>,
     /// Open while a session records; every reading is appended to it as it arrives.
     journal: Option<fs::File>,
+    /// Observed foreground app name counts for the active `Foreground` recording session.
+    foreground_counts: HashMap<String, usize>,
 }
 
 impl Store {
@@ -79,6 +81,7 @@ impl Store {
             phase: Phase::Idle,
             sessions,
             journal: None,
+            foreground_counts: HashMap::new(),
         };
         let mut changed = store.recover();
         let before = store.sessions.len();
@@ -204,6 +207,7 @@ impl Store {
         });
         self.trim();
         self.phase = Phase::Recording { id: id.clone() };
+        self.foreground_counts.clear();
         self.open_journal(&id);
         self.flush();
         Ok(id)
@@ -233,6 +237,11 @@ impl Store {
         };
         let session = &mut self.sessions[index];
         session.target.current_app_key = current_key;
+        if mode == PerfTargetMode::Foreground {
+            if let Some(observed) = app.filter(|a| !a.name.is_empty()) {
+                note_foreground_name(&mut self.foreground_counts, &mut session.target.name, &observed.name);
+            }
+        }
         let sample = build_sample(snapshot, app, &self.data_dir);
         if let Some(journal) = self.journal.as_mut() {
             append_journal(journal, &sample);
@@ -258,6 +267,7 @@ impl Store {
         session.samples = Vec::new();
         session.samples.shrink_to_fit();
         self.phase = Phase::Reported { id: id.clone() };
+        self.foreground_counts.clear();
         self.close_journal(&id);
         self.flush();
         Ok(report)
@@ -309,6 +319,7 @@ impl Store {
         if self.phase_id() == Some(id) {
             self.phase = Phase::Idle;
             self.journal = None;
+            self.foreground_counts.clear();
         }
         let removed = self.sessions.len() != before;
         if removed {
@@ -441,8 +452,34 @@ mod foreground {
     }
 }
 
+fn note_foreground_name(counts: &mut HashMap<String, usize>, current_name: &mut String, observed: &str) {
+    let next = counts.entry(observed.to_string()).or_insert(0);
+    *next += 1;
+    let observed_count = *next;
+    let current_count = if current_name.is_empty() {
+        0
+    } else {
+        counts.get(current_name.as_str()).copied().unwrap_or(0)
+    };
+    if current_name.is_empty() || observed_count > current_count {
+        *current_name = observed.to_string();
+    }
+}
+
 fn build_sample(snapshot: &Snapshot, app: Option<&AppInfo>, data_dir: &Path) -> PerfSample {
-    let (fps, fps_source) = crate::fps::last_fps(data_dir);
+    let pids: HashSet<u32> = app
+        .map(|app| app.pids.iter().copied().chain(std::iter::once(app.main_pid)).collect())
+        .unwrap_or_default();
+    let (fps, fps_source) = match app {
+        Some(target) => {
+            let pid_list: Vec<u32> = pids.iter().copied().collect();
+            let exe_name = Path::new(&target.exe_path)
+                .file_name()
+                .and_then(|name| name.to_str());
+            crate::fps::last_fps_for(data_dir, Some(&pid_list), exe_name)
+        }
+        None => crate::fps::last_fps(data_dir),
+    };
     let vram = snapshot
         .gpu
         .adapters
@@ -450,9 +487,6 @@ fn build_sample(snapshot: &Snapshot, app: Option<&AppInfo>, data_dir: &Path) -> 
         .filter(|adapter| adapter.dedicated_total_bytes.is_some_and(|bytes| bytes > 0))
         .max_by_key(|adapter| adapter.dedicated_total_bytes.unwrap_or(0));
     let gpu_temp_c = snapshot.temperature.gpu_celsius.or_else(|| vram.and_then(|adapter| adapter.temperature_c));
-    let pids: HashSet<u32> = app
-        .map(|app| app.pids.iter().copied().chain(std::iter::once(app.main_pid)).collect())
-        .unwrap_or_default();
     let app_gpu_percent = app.map(|_| {
         snapshot
             .gpu
@@ -503,14 +537,11 @@ pub fn analyze(samples: &[PerfSample], session_id: String) -> PerfReport {
     let memory = stat("memoryPercent");
 
     let mut issues = Vec::new();
-    let low_share = if samples.is_empty() {
+    let fps_values = values_of(samples, "fps");
+    let low_share = if fps_values.is_empty() {
         0.0
     } else {
-        samples
-            .iter()
-            .filter(|sample| sample.fps.is_some_and(|fps| fps.is_finite() && fps < FPS_LOW_PERCENT))
-            .count() as f64
-            / samples.len() as f64
+        fps_values.iter().filter(|&&value| value < FPS_LOW_PERCENT).count() as f64 / fps_values.len() as f64
     };
     if fps.avg.is_some_and(|avg| avg < FPS_LOW_AVG) {
         issues.push(issue(PerfIssueKind::FpsLow, "fps", fps.avg));
@@ -838,6 +869,34 @@ mod tests {
             "s".into(),
         );
         assert!(!kinds(&report).contains(&PerfIssueKind::FpsLow));
+    }
+
+    #[test]
+    fn low_fps_share_divides_by_samples_with_valid_fps_only() {
+        // 10 samples total: 5 have no FPS reading, 2 are 40 FPS (<45), 3 are 60 FPS.
+        // Avg FPS = (40*2 + 60*3)/5 = 52.0 (>= 50), so FpsLow triggers only via low_share = 2/5 = 40% (> 20%).
+        let mut samples = repeat(10, |sample| sample.fps = None);
+        samples[0].fps = Some(40.0);
+        samples[1].fps = Some(40.0);
+        samples[2].fps = Some(60.0);
+        samples[3].fps = Some(60.0);
+        samples[4].fps = Some(60.0);
+        let report = analyze(&samples, "s".into());
+        assert!(kinds(&report).contains(&PerfIssueKind::FpsLow));
+    }
+
+    #[test]
+    fn foreground_target_name_tracks_most_observed_app() {
+        let mut counts = HashMap::new();
+        let mut name = String::new();
+        note_foreground_name(&mut counts, &mut name, "Cyberpunk 2077");
+        assert_eq!(name, "Cyberpunk 2077");
+        note_foreground_name(&mut counts, &mut name, "Cyberpunk 2077");
+        note_foreground_name(&mut counts, &mut name, "Meerkat");
+        assert_eq!(name, "Cyberpunk 2077", "briefly alt-tabbing does not overwrite the dominant app");
+        note_foreground_name(&mut counts, &mut name, "Meerkat");
+        note_foreground_name(&mut counts, &mut name, "Meerkat");
+        assert_eq!(name, "Meerkat", "a new dominant app takes over");
     }
 
     #[test]

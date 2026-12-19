@@ -114,6 +114,18 @@
   background: color-mix(in srgb, var(--text) 5.5%, transparent);
   position: relative;
   overflow: hidden;
+  transition: background var(--t-fast);
+}
+.tile.clickable {
+  cursor: pointer;
+}
+.tile.clickable:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.tile.clickable:focus-visible,
+.list-row.clickable:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: -2px;
 }
 .tile-label {
   font-size: 10.5px;
@@ -211,6 +223,24 @@
   text-align: right;
   color: var(--text-2);
   font-size: 11.5px;
+}
+.panel-open-tab {
+  margin-top: 4px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.panel-open-tab:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.panel-open-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: -2px;
 }
 
 .panel-tabs {

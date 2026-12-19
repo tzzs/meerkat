@@ -151,15 +151,21 @@ export const ipc = {
     const result = await attempt<null>("focus_window", { hwnd });
     return result.ok ? null : result.error;
   },
-  revealInExplorer: (path: string) => void call("reveal_in_explorer", { path }),
+  revealInExplorer: async (path: string): Promise<string | null> => {
+    const result = await attempt<null>("reveal_in_explorer", { path });
+    return result.ok ? null : result.error;
+  },
   /** Opens the project folder of a runtime grouped by project. */
-  openProject: (key: string) => void call("open_project", { key }),
+  openProject: async (key: string): Promise<string | null> => {
+    const result = await attempt<null>("open_project", { key });
+    return result.ok ? null : result.error;
+  },
   /** The command that adds this Meerkat to Claude Code as an MCP server. */
   mcpCommand: async () => (await call<string>("mcp_command")) ?? "",
   /** The WSL virtual machine's memory as Linux sees it; null without WSL running. */
   wslMemory: () => call<WslMemory>("wsl_memory"),
   /** Connected Bluetooth devices and their batteries; a slow radio read, so asked on demand. */
-  bluetoothDevices: async () => (await call<BluetoothDevice[]>("bluetooth_devices")) ?? [],
+  bluetoothDevices: async (force = false) => (await call<BluetoothDevice[]>("bluetooth_devices", { force })) ?? [],
   /**
    * Maps what is taking the space on one volume. The walk can take minutes on a full drive, so
    * it runs only when asked and answers with the result (or the reason it could not).
@@ -175,6 +181,7 @@ export const ipc = {
   runaway: async () => (await call<RunawayVerdict[]>("runaway")) ?? [],
   dismissRunaway: (id: string) => void call("runaway_dismiss", { id }),
   quitApp: (key: string, force: boolean) => call<QuitResult>("quit_app", { key, force }),
+  quitProcess: (pid: number, force: boolean) => call<QuitResult>("quit_process", { pid, force }),
   /** Starts a game session. Null means it started; a string is the refusal to show. */
   perfStart: async (mode: PerfTargetMode, appKey: string | null): Promise<string | null> => {
     const result = await attempt<null>("perf_start", { mode, appKey });

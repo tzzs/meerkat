@@ -107,8 +107,10 @@ describe("labels", () => {
 });
 
 describe("canQuit", () => {
-  it("offers to close apps but not Windows itself or the unreadable row", () => {
+  it("offers to close apps but not Windows itself, non-quittable rows, or the unreadable row", () => {
     expect(canQuit({ key: "x", kind: "app" })).toBe(true);
+    expect(canQuit({ key: "x", kind: "app", canQuit: true })).toBe(true);
+    expect(canQuit({ key: "x", kind: "app", canQuit: false })).toBe(false);
     expect(canQuit({ key: "x", kind: "background" })).toBe(true);
     expect(canQuit({ key: "x", kind: "system" })).toBe(false);
     expect(canQuit({ key: UNREADABLE_GROUP, kind: "background" })).toBe(false);
@@ -149,6 +151,14 @@ describe("rowSignature", () => {
     expect(rowSignature({ ...base, name: "Renamed" })).not.toBe(before);
     expect(rowSignature({ ...base, exePath: "c:\\b\\b.exe" })).not.toBe(before);
     expect(rowSignature({ ...base, windows: [{ title: "Other", pid: 1, visible: true, hwnd: 1 }] })).not.toBe(before);
+    expect(
+      rowSignature({ ...base, control: { efficiency: false, priority: null, muteAlerts: false, paused: true } }),
+    ).not.toBe(before);
+    expect(
+      rowSignature({ ...base, control: { efficiency: true, priority: null, muteAlerts: false, paused: false } }),
+    ).not.toBe(before);
+    expect(rowSignature({ ...base, services: ["Spooler"] })).not.toBe(before);
+    expect(rowSignature({ ...base, canQuit: false })).not.toBe(before);
   });
 
   it("ignores windows nobody can see, as the hover list does", () => {

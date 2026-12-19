@@ -14,6 +14,7 @@
 //! * Reporting a refusal in a sentence. The result carries a code the frontend words itself.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use windows::core::{HRESULT, PWSTR};
 use windows::Win32::Foundation::{
@@ -185,12 +186,29 @@ fn directory_of(normal: &str) -> &str {
     normal.rsplit_once('\\').map(|(head, _)| head).unwrap_or("")
 }
 
+/// `C:\Windows`, lowercased like `normal_path`.
+fn windows_dir() -> &'static str {
+    static DIR: OnceLock<String> = OnceLock::new();
+    DIR.get_or_init(|| {
+        std::env::var("SystemRoot")
+            .or_else(|_| std::env::var("windir"))
+            .unwrap_or_else(|_| "C:\\Windows".to_string())
+            .trim_end_matches('\\')
+            .to_lowercase()
+    })
+}
+
+fn in_windows_dir(dir: &str) -> bool {
+    let root = windows_dir();
+    dir == root || (dir.starts_with(root) && dir[root.len()..].starts_with('\\'))
+}
+
 /// Whether a live process is still the one the snapshot listed under `app_exe`.
 ///
 /// A process that was created after the snapshot was taken cannot be in it: its id was reused.
 /// That is the real test, since a creation time is exact. The image has to be the application's
-/// own, or sit next to it, which is how the application's processes were grouped in the first
-/// place (a helper with another name in the same folder belongs to the same row).
+/// own, or sit next to it (except under `C:\Windows`, where unrelated executables share one
+/// directory such as `System32`).
 pub fn same_application(
     app_exe: &str,
     process_exe: Option<&str>,
@@ -207,7 +225,8 @@ pub fn same_application(
     if theirs.is_empty() || ours.is_empty() {
         return false;
     }
-    theirs == ours || (directory_of(&theirs) == directory_of(&ours) && !directory_of(&ours).is_empty())
+    let our_dir = directory_of(&ours);
+    theirs == ours || (!our_dir.is_empty() && !in_windows_dir(our_dir) && directory_of(&theirs) == our_dir)
 }
 
 /// The answer to a force quit that ended `ended` processes and was refused by `denied`; the rest
@@ -246,7 +265,7 @@ enum Ended {
 pub fn force_quit(app: &AppInfo, taken_at_ms: u64, family: &HashSet<u32>) -> QuitResult {
     let (mut ended, mut denied) = (0usize, 0usize);
     for pid in &app.pids {
-        match end_process(app, *pid, taken_at_ms, family) {
+        match end_process(&app.exe_path, *pid, taken_at_ms, family) {
             Ended::Yes => ended += 1,
             Ended::Denied => denied += 1,
             Ended::Skipped => {}
@@ -255,7 +274,43 @@ pub fn force_quit(app: &AppInfo, taken_at_ms: u64, family: &HashSet<u32>) -> Qui
     force_result(ended, denied)
 }
 
-fn end_process(app: &AppInfo, pid: u32, taken_at_ms: u64, family: &HashSet<u32>) -> Ended {
+/// Closes or ends a single process `pid` belonging to `app`.
+pub fn quit_one(
+    app: &AppInfo,
+    pid: u32,
+    expected_exe: &str,
+    taken_at_ms: u64,
+    force: bool,
+    family: &HashSet<u32>,
+) -> QuitResult {
+    if pid <= 4 || family.contains(&pid) || expected_exe.is_empty() || is_denied_image(expected_exe) {
+        return QuitError::Protected.refusal(force);
+    }
+    if force && image_stem(expected_exe) == "svchost" {
+        return QuitError::Protected.refusal(true);
+    }
+    if force {
+        return match end_process(expected_exe, pid, taken_at_ms, family) {
+            Ended::Yes => force_result(1, 0),
+            Ended::Denied => force_result(0, 1),
+            Ended::Skipped => force_result(0, 0),
+        };
+    }
+    let (mut asked, mut refused) = (0usize, 0usize);
+    for window in app.windows.iter().filter(|w| w.visible && w.pid == pid) {
+        if !window_is_still_theirs_exe(expected_exe, &[pid], window, taken_at_ms) {
+            continue;
+        }
+        match os::post_close(window.hwnd) {
+            os::Posted::Yes => asked += 1,
+            os::Posted::Refused => refused += 1,
+            os::Posted::Gone => {}
+        }
+    }
+    close_result(asked, refused)
+}
+
+fn end_process(expected_exe: &str, pid: u32, taken_at_ms: u64, family: &HashSet<u32>) -> Ended {
     if pid <= 4 || family.contains(&pid) {
         return Ended::Skipped;
     }
@@ -265,7 +320,7 @@ fn end_process(app: &AppInfo, pid: u32, taken_at_ms: u64, family: &HashSet<u32>)
         Err(os::OpenError::Refused) => return Ended::Denied,
     };
     let image = os::image_path(&handle);
-    if !same_application(&app.exe_path, image.as_deref(), os::created_ms(&handle), taken_at_ms) {
+    if !same_application(expected_exe, image.as_deref(), os::created_ms(&handle), taken_at_ms) {
         return Ended::Skipped;
     }
     // A process of a protected image is never ended, whatever row it was found under.
@@ -283,7 +338,7 @@ fn end_process(app: &AppInfo, pid: u32, taken_at_ms: u64, family: &HashSet<u32>)
 pub fn ask_to_close(app: &AppInfo, taken_at_ms: u64) -> QuitResult {
     let (mut asked, mut refused) = (0usize, 0usize);
     for window in app.windows.iter().filter(|w| w.visible) {
-        if !window_is_still_theirs(app, window, taken_at_ms) {
+        if !window_is_still_theirs_exe(&app.exe_path, &app.pids, window, taken_at_ms) {
             continue;
         }
         match os::post_close(window.hwnd) {
@@ -297,17 +352,17 @@ pub fn ask_to_close(app: &AppInfo, taken_at_ms: u64) -> QuitResult {
 
 /// A window handle is a number Windows hands out again once a window is destroyed, so one from a
 /// snapshot is only used when it still belongs to a process of the application.
-fn window_is_still_theirs(app: &AppInfo, window: &WindowInfo, taken_at_ms: u64) -> bool {
+fn window_is_still_theirs_exe(expected_exe: &str, pids: &[u32], window: &WindowInfo, taken_at_ms: u64) -> bool {
     let Some(pid) = os::window_owner(window.hwnd) else {
         return false;
     };
-    if pid != window.pid || !app.pids.contains(&pid) {
+    if pid != window.pid || !pids.contains(&pid) {
         return false;
     }
     let Ok(handle) = os::open(pid, PROCESS_QUERY_LIMITED_INFORMATION) else {
         return false;
     };
-    same_application(&app.exe_path, os::image_path(&handle).as_deref(), os::created_ms(&handle), taken_at_ms)
+    same_application(expected_exe, os::image_path(&handle).as_deref(), os::created_ms(&handle), taken_at_ms)
 }
 
 /// Everything that holds a handle.
@@ -602,6 +657,28 @@ mod tests {
     fn a_helper_beside_the_application_belongs_to_it() {
         let helper = r"C:\Program Files\Microsoft Office\root\Office16\ai.exe";
         assert!(same_application(WORD, Some(helper), Some(1_000), 5_000));
+    }
+
+    #[test]
+    fn unrelated_executables_in_windows_directory_do_not_match() {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let notepad = format!(r"{root}\System32\notepad.exe");
+        let cmd = format!(r"{root}\System32\cmd.exe");
+        let explorer = format!(r"{root}\explorer.exe");
+        let regedit = format!(r"{root}\regedit.exe");
+        assert!(same_application(&notepad, Some(&notepad), Some(1_000), 5_000));
+        assert!(!same_application(&notepad, Some(&cmd), Some(1_000), 5_000));
+        assert!(!same_application(&explorer, Some(&regedit), Some(1_000), 5_000));
+    }
+
+    #[test]
+    fn quit_one_refuses_protected_and_own_family_pids() {
+        let family = HashSet::from([900u32]);
+        let item = app("k", r"C:\Tools\tool.exe", AppKind::App, &[900, 901]);
+        assert_eq!(quit_one(&item, 4, r"C:\Tools\tool.exe", 5_000, true, &family).error.as_deref(), Some("protected"));
+        assert_eq!(quit_one(&item, 900, r"C:\Tools\tool.exe", 5_000, true, &family).error.as_deref(), Some("protected"));
+        assert_eq!(quit_one(&item, 901, r"C:\Windows\System32\lsass.exe", 5_000, true, &family).error.as_deref(), Some("protected"));
+        assert_eq!(quit_one(&item, 901, r"C:\Windows\System32\svchost.exe", 5_000, true, &family).error.as_deref(), Some("protected"));
     }
 
     // The case this exists for: the process in the snapshot ended, and Windows gave its id to

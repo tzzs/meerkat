@@ -3,7 +3,7 @@ import { ipc } from "../lib/ipc";
 import { visibleSections } from "../lib/sections";
 import { useStore } from "../lib/store";
 import type { AudioEndpoint, AudioSession, AudioState } from "../lib/types";
-import { AppIcon, Card, Pill, Sections } from "./ui";
+import { AppIcon, Card, Meter, Pill, Sections } from "./ui";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 import { Slider } from "./ui/slider";
@@ -115,17 +115,24 @@ export function SoundTab() {
             </Card>
           ),
           input: (
-            <Card title={t("sound.input")} right={<Pill>{audio.capture.length}</Pill>}>
+            <Card title={t("sound.input")} right={<Pill>{inputs.length}</Pill>}>
               <div className="mix-list">
-                <MixHead />
+                {inputs.length > 0 && <MixHead />}
                 {inputs.map((endpoint) => (
                   <EndpointRow key={endpoint.id} endpoint={endpoint} hold={hold} />
                 ))}
-                {audio.capture.map((session) => (
-                  <SessionRow key={`${session.id}-${session.pid}`} session={session} hold={hold} />
-                ))}
                 {inputs.length === 0 && audio.capture.length === 0 && <p className="empty">{t("state.noData")}</p>}
               </div>
+              {audio.capture.length > 0 && (
+                <div className="mt-3">
+                  <h4 className="section-title">{t("sound.micApps")}</h4>
+                  <div className="mix-list">
+                    {audio.capture.map((session) => (
+                      <CaptureRow key={`${session.id}-${session.pid}`} session={session} />
+                    ))}
+                  </div>
+                </div>
+              )}
               <p className="hint faint">{t("sound.micHelp")}</p>
             </Card>
           ),
@@ -302,6 +309,7 @@ function EndpointRow({
   const send = useWriteCoalescer(async (next) => {
     refused(await ipc.audioSetEndpoint(endpoint.id, next, mute.shown));
   });
+  const muteLabel = mute.shown ? t("sound.unmuteAction") : t("sound.muteAction");
   return (
     <div className="mix-row">
       <span className="mono-avatar" aria-hidden="true" />
@@ -319,11 +327,12 @@ function EndpointRow({
           send(next);
         }}
       />
-      <Hint label={mute.shown ? t("sound.muted") : t("sound.master")}>
+      <Hint label={muteLabel}>
         <Button
           variant="mute"
           on={mute.shown}
-          aria-label={mute.shown ? t("sound.muted") : t("sound.master")}
+          aria-label={muteLabel}
+          aria-pressed={mute.shown}
           onClick={() => {
             // The volume sent is the one on the slider, which is not the polled one while a
             // drag is still being written.
@@ -337,6 +346,26 @@ function EndpointRow({
       </Hint>
       <span className="mix-value num">{Math.round(volume.shown * 100)}%</span>
       <RowFailure message={failure} />
+    </div>
+  );
+}
+
+/** Read-only microphone usage row: Windows exposes active capture apps and level, not per-app input gain. */
+function CaptureRow({ session }: { session: AudioSession }) {
+  const { t, snapshot } = useStore();
+  const owner = snapshot?.apps.find((app) => app.pids.includes(session.pid));
+  const name = owner?.name?.trim() || session.displayName?.trim() || t("label.pidName", { pid: session.pid });
+  const level = Math.min(1, Math.sqrt(Math.max(0, session.peak)));
+  return (
+    <div className={`mix-row mix-capture-row ${session.active ? "" : "inactive"}`}>
+      <AppIcon name={name} seed={String(session.pid)} exePath={owner?.exePath || undefined} />
+      <span className="mix-name">
+        <span className="mix-label">{name}</span>
+        {!session.active && <Pill>{t("label.standby")}</Pill>}
+      </span>
+      <div className="row-meter" aria-hidden="true">
+        <Meter ratio={level} color="var(--accent)" />
+      </div>
     </div>
   );
 }
@@ -365,6 +394,7 @@ function SessionRow({
   const send = useWriteCoalescer(async (next) => {
     refused(await ipc.audioSetVolume(session.role, session.id, session.pid, next, mute.shown));
   });
+  const muteLabel = mute.shown ? t("sound.unmuteAction") : t("sound.muteAction");
   return (
     <div className={`mix-row ${session.active ? "" : "inactive"}`}>
       <AppIcon name={name} seed={String(session.pid)} exePath={owner?.exePath || undefined} />
@@ -382,11 +412,12 @@ function SessionRow({
           send(next);
         }}
       />
-      <Hint label={mute.shown ? t("sound.muted") : t("sound.unmute")}>
+      <Hint label={muteLabel}>
         <Button
           variant="mute"
           on={mute.shown}
-          aria-label={mute.shown ? t("sound.muted") : t("sound.unmute")}
+          aria-label={muteLabel}
+          aria-pressed={mute.shown}
           onClick={() => {
             const next = !mute.shown;
             mute.set(next);

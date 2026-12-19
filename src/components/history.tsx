@@ -3,7 +3,7 @@ import { useLoaded } from "../lib/use-loaded";
 import { cpuDisplay, formatBytes, formatDuration, formatPercent, formatRate } from "../lib/format";
 import { ipc } from "../lib/ipc";
 import { useStore, type AppSeed } from "../lib/store";
-import { sectionShown, visibleSections } from "../lib/sections";
+import { visibleSections } from "../lib/sections";
 import { appLabel } from "../lib/apps";
 import { eventText, isProblem } from "../lib/events";
 import { buildSeries, seriesPaths } from "../lib/series";
@@ -11,7 +11,7 @@ import { blankSpans, recordedSpan, snapToBucket } from "../lib/timeline";
 import type { AppUsage, HistoryPoint, RankBy, SystemEvent } from "../lib/types";
 import type { Translate } from "../i18n";
 import type { Key } from "../i18n/en";
-import { AppIcon, Card, Meter } from "./ui";
+import { AppIcon, Card, Meter, Sections } from "./ui";
 import { Button } from "./ui/button";
 import { ToggleChip, ToggleGroup } from "./ui/toggle-group";
 import { RangePicker, TONE, useSeries, useTabState } from "./tabs";
@@ -80,76 +80,81 @@ export function HistoryTab() {
 
   return (
     <div className="stack" ref={top}>
-      {sectionShown(shown, "timeline") && (
-        <Card
-          title={t("history.title")}
-          right={
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <ToggleGroup
-                type="single"
-                value={by}
-                onValueChange={(next) => next && setBy(next as RankBy)}
-                aria-label={t("list.sortBy")}
-              >
-                {MEASURES.map((m) => (
-                  <ToggleChip key={m.by} value={m.by}>
-                    {t(m.label)}
-                  </ToggleChip>
-                ))}
-              </ToggleGroup>
-              <RangePicker value={range} onChange={setRange} />
-            </div>
-          }
-        >
-          <TimelineChart
-            points={series?.points ?? []}
-            bucketSeconds={series?.bucketSeconds ?? 60}
-            from={now - range * 1000}
-            to={now}
-            tone={measure.tone}
-            name={t(measure.label)}
-            format={(value) =>
-              measure.percent ? formatPercent(value, units.locale) : formatRate(value, units, "storage")
-            }
-            fixedMax={measure.percent ? 100 : undefined}
-            events={events}
-            selected={moment}
-            onSelect={setMoment}
-            label={(at) => formatWhen(at, range, units.locale)}
-            loading={series === null}
-            t={t}
-            shortDuration={(ms) => formatDuration(ms / 1000, units.locale, { short: true })}
-            viewKey={`${range}:${by}`}
-          />
-          <p className="hint faint">{t("history.clickHint")}</p>
-          {moment !== null && <MomentPanel at={moment} range={range} events={events} onClear={() => setMoment(null)} />}
-        </Card>
-      )}
-
-      {sectionShown(shown, "ranking") && <RankingCard range={range} by={by} />}
-
-      {sectionShown(shown, "events") && (
-        <Card
-          title={t("history.events")}
-          right={
-            <ToggleGroup
-              type="single"
-              value={problemsOnly ? "problems" : "all"}
-              onValueChange={(next) => next && setProblemsOnly(next === "problems")}
+      <Sections
+        order={shown}
+        parts={{
+          timeline: (
+            <Card
+              title={t("history.title")}
+              right={
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <ToggleGroup
+                    type="single"
+                    value={by}
+                    onValueChange={(next) => next && setBy(next as RankBy)}
+                    aria-label={t("list.sortBy")}
+                  >
+                    {MEASURES.map((m) => (
+                      <ToggleChip key={m.by} value={m.by}>
+                        {t(m.label)}
+                      </ToggleChip>
+                    ))}
+                  </ToggleGroup>
+                  <RangePicker value={range} onChange={setRange} />
+                </div>
+              }
             >
-              <ToggleChip value="problems">{t("history.onlyProblems")}</ToggleChip>
-              <ToggleChip value="all">{t("history.allEvents")}</ToggleChip>
-            </ToggleGroup>
-          }
-        >
-          <EventList
-            events={problemsOnly ? events.filter(isProblem) : events}
-            range={range}
-            onPick={pick}
-          />
-          <p className="hint faint">{t("history.eventsHelp")}</p>
-        </Card>
-      )}
+              <TimelineChart
+                points={series?.points ?? []}
+                bucketSeconds={series?.bucketSeconds ?? 60}
+                from={now - range * 1000}
+                to={now}
+                tone={measure.tone}
+                name={t(measure.label)}
+                format={(value) =>
+                  measure.percent ? formatPercent(value, units.locale) : formatRate(value, units, "storage")
+                }
+                fixedMax={measure.percent ? 100 : undefined}
+                events={events}
+                selected={moment}
+                onSelect={setMoment}
+                label={(at) => formatWhen(at, range, units.locale)}
+                loading={series === null}
+                t={t}
+                shortDuration={(ms) => formatDuration(ms / 1000, units.locale, { short: true })}
+                viewKey={`${range}:${by}`}
+              />
+              <p className="hint faint">{t("history.clickHint")}</p>
+              {moment !== null && (
+                <MomentPanel at={moment} range={range} events={events} onClear={() => setMoment(null)} />
+              )}
+            </Card>
+          ),
+          ranking: <RankingCard range={range} by={by} />,
+          events: (
+            <Card
+              title={t("history.events")}
+              right={
+                <ToggleGroup
+                  type="single"
+                  value={problemsOnly ? "problems" : "all"}
+                  onValueChange={(next) => next && setProblemsOnly(next === "problems")}
+                >
+                  <ToggleChip value="problems">{t("history.onlyProblems")}</ToggleChip>
+                  <ToggleChip value="all">{t("history.allEvents")}</ToggleChip>
+                </ToggleGroup>
+              }
+            >
+              <EventList
+                events={problemsOnly ? events.filter(isProblem) : events}
+                range={range}
+                onPick={pick}
+              />
+              <p className="hint faint">{t("history.eventsHelp")}</p>
+            </Card>
+          ),
+        }}
+      />
     </div>
   );
 }

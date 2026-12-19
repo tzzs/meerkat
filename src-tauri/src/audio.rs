@@ -262,23 +262,83 @@ pub fn init_com() -> Result<(), String> {
 
 /// Stable identity of a session within a data flow, captured at enumeration time. Plain data
 /// only, so a write coming from another thread can use it safely.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct SessionKey {
     pid: u32,
     /// `IAudioSessionControl2::GetSessionInstanceIdentifier` — unique per live session.
     instance_id: String,
 }
 
-/// `(role, id) -> key` for the most recent `sessions()` call of that role.
-static SESSION_KEYS: LazyLock<Mutex<HashMap<(Role, u32), SessionKey>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn remember_keys(role: Role, keys: Vec<(u32, SessionKey)>) {
-    if let Ok(mut map) = SESSION_KEYS.lock() {
-        map.retain(|(r, _), _| *r != role);
-        for (id, key) in keys {
-            map.insert((role, id), key);
+impl SessionKey {
+    fn stable_key(&self) -> String {
+        if self.instance_id.is_empty() {
+            format!("pid:{}", self.pid)
+        } else {
+            self.instance_id.clone()
         }
+    }
+}
+
+struct SessionRegistry {
+    next_id: u32,
+    /// `(role, stable_key) -> token` for currently live sessions.
+    tokens: HashMap<(Role, String), u32>,
+    /// `(role, token) -> key` for the most recent `sessions()` call of that role.
+    keys: HashMap<(Role, u32), SessionKey>,
+}
+
+impl SessionRegistry {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            tokens: HashMap::new(),
+            keys: HashMap::new(),
+        }
+    }
+
+    /// Assigns stable monotonic tokens for one enumeration sweep of `role`.
+    /// Existing live sessions keep their exact token even when other sessions open or close
+    /// ahead of them; gone sessions are retired and their tokens are not reused.
+    fn assign(&mut self, role: Role, sessions: &[SessionKey]) -> Vec<u32> {
+        let mut live_stable = std::collections::HashSet::with_capacity(sessions.len());
+        let mut ids = Vec::with_capacity(sessions.len());
+        self.keys.retain(|(r, _), _| *r != role);
+        for key in sessions {
+            let stable = key.stable_key();
+            let token = if let Some(&existing) = self.tokens.get(&(role, stable.clone())) {
+                existing
+            } else {
+                let id = self.next_id;
+                self.next_id = self.next_id.wrapping_add(1);
+                if self.next_id == 0 {
+                    self.next_id = 1;
+                }
+                self.tokens.insert((role, stable.clone()), id);
+                id
+            };
+            live_stable.insert(stable);
+            self.keys.insert((role, token), key.clone());
+            ids.push(token);
+        }
+        self.tokens
+            .retain(|(r, stable), _| *r != role || live_stable.contains(stable));
+        ids
+    }
+
+    fn lookup(&self, role: Role, id: u32) -> Option<SessionKey> {
+        self.keys.get(&(role, id)).cloned()
+    }
+}
+
+/// Process-wide stable session token registry.
+static SESSION_KEYS: LazyLock<Mutex<SessionRegistry>> =
+    LazyLock::new(|| Mutex::new(SessionRegistry::new()));
+
+fn assign_tokens(role: Role, keys: &[SessionKey]) -> Vec<u32> {
+    if let Ok(mut reg) = SESSION_KEYS.lock() {
+        reg.assign(role, keys)
+    } else {
+        (1..=keys.len() as u32).collect()
     }
 }
 
@@ -286,8 +346,7 @@ fn lookup_key(role: Role, id: u32) -> Result<SessionKey, String> {
     SESSION_KEYS
         .lock()
         .map_err(|_| "session registry poisoned".to_string())?
-        .get(&(role, id))
-        .cloned()
+        .lookup(role, id)
         .ok_or_else(|| {
             format!(
                 "audio session {id} ({role:?}) is not known: call sessions({role:?}) first and \
@@ -495,7 +554,6 @@ struct SessionProbe<'a> {
 
 #[derive(Clone, Debug)]
 struct SessionInfo {
-    index: u32,
     pid: u32,
     exe: String,
     display_name: String,
@@ -581,7 +639,6 @@ where
 
         let endpoint_id = endpoint_id_from_instance_id(&instance_id);
         let info = SessionInfo {
-            index: index as u32,
             pid,
             exe,
             display_name,
@@ -600,14 +657,14 @@ where
     Ok(())
 }
 
-/// Reads a `Vec<AppSession>` and refreshes the id registry as a side effect.
-fn collect_sessions(role: Role) -> Result<(Vec<AppSession>, Vec<(u32, SessionKey)>), String> {
+/// Reads a `Vec<AppSession>` and pairs each entry with its `SessionKey`.
+fn collect_sessions(role: Role) -> Result<(Vec<AppSession>, Vec<SessionKey>), String> {
     let mut out = Vec::new();
     let mut keys = Vec::new();
     with_sessions(role, |probe| {
         let info = &probe.info;
         out.push(AppSession {
-            id: info.index,
+            id: 0,
             pid: info.pid,
             display_name: info.display_name.clone(),
             volume: info.volume,
@@ -616,13 +673,10 @@ fn collect_sessions(role: Role) -> Result<(Vec<AppSession>, Vec<(u32, SessionKey
             active: info.active,
             role,
         });
-        keys.push((
-            info.index,
-            SessionKey {
-                pid: info.pid,
-                instance_id: info.instance_id.clone(),
-            },
-        ));
+        keys.push(SessionKey {
+            pid: info.pid,
+            instance_id: info.instance_id.clone(),
+        });
     })?;
     Ok((out, keys))
 }
@@ -742,8 +796,11 @@ pub fn endpoints_of(role: Role) -> Result<Vec<Endpoint>, String> {
 /// Capture sessions are best-effort "process with an open capture stream"; see module docs.
 pub fn sessions(role: Role) -> Result<Vec<AppSession>, String> {
     let _guard = ComGuard::enter()?;
-    let (list, keys) = collect_sessions(role)?;
-    remember_keys(role, keys);
+    let (mut list, keys) = collect_sessions(role)?;
+    let ids = assign_tokens(role, &keys);
+    for (session, id) in list.iter_mut().zip(ids) {
+        session.id = id;
+    }
     Ok(list)
 }
 
@@ -1350,7 +1407,6 @@ mod tests {
     #[test]
     fn a_session_with_no_instance_identifier_is_identified_by_its_process() {
         let info = |instance_id: &str, pid: u32| SessionInfo {
-            index: 0,
             pid,
             exe: "chrome.exe".into(),
             display_name: "Chrome".into(),
@@ -1363,5 +1419,41 @@ mod tests {
         };
         assert_eq!(session_identity(&info("{0.0.0.00000000}.{aaaa}|x|1", 10)), "{0.0.0.00000000}.{aaaa}|x|1");
         assert_eq!(session_identity(&info("", 4242)), "pid:4242");
+    }
+
+    #[test]
+    fn session_tokens_stay_stable_when_other_sessions_are_inserted_or_removed_ahead() {
+        let mut reg = SessionRegistry::new();
+        let chrome = SessionKey { pid: 100, instance_id: "{ep}|chrome|1".into() };
+        let spotify = SessionKey { pid: 200, instance_id: "{ep}|spotify|2".into() };
+        let discord = SessionKey { pid: 300, instance_id: "{ep}|discord|3".into() };
+        let fallback = SessionKey { pid: 400, instance_id: String::new() };
+
+        // First poll: [chrome, spotify]
+        let ids1 = reg.assign(Role::Render, &[chrome.clone(), spotify.clone()]);
+        assert_eq!(ids1.len(), 2);
+        let (chrome_id, spotify_id) = (ids1[0], ids1[1]);
+        assert_ne!(chrome_id, spotify_id);
+
+        // Second poll: discord inserted BEFORE chrome, plus a session with empty instance_id.
+        let ids2 = reg.assign(
+            Role::Render,
+            &[discord.clone(), chrome.clone(), spotify.clone(), fallback.clone()],
+        );
+        let discord_id = ids2[0];
+        assert_eq!(ids2[1], chrome_id, "chrome must keep its exact token");
+        assert_eq!(ids2[2], spotify_id, "spotify must keep its exact token");
+        let fallback_id = ids2[3];
+        assert_ne!(discord_id, chrome_id);
+        assert_ne!(discord_id, spotify_id);
+
+        // Third poll: discord closes; chrome, spotify and pid-fallback stay stable,
+        // and discord's retired token is no longer resolvable.
+        let ids3 = reg.assign(Role::Render, &[chrome.clone(), spotify.clone(), fallback.clone()]);
+        assert_eq!(ids3, vec![chrome_id, spotify_id, fallback_id]);
+        assert_eq!(reg.lookup(Role::Render, discord_id), None);
+        assert_eq!(reg.lookup(Role::Render, chrome_id), Some(chrome));
+        assert_eq!(reg.lookup(Role::Render, spotify_id), Some(spotify));
+        assert_eq!(reg.lookup(Role::Render, fallback_id), Some(fallback));
     }
 }

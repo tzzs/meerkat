@@ -3,7 +3,7 @@ import type { Key } from "../i18n/en";
 /** The painted slot for an app row, in CSS pixels. */
 export const AVATAR_PX = 22;
 
-export const ICON_TIERS = [16, 24, 32] as const;
+export const ICON_TIERS = [16, 24, 32, 48] as const;
 export type IconTier = (typeof ICON_TIERS)[number];
 
 /** The smallest tier that covers the slot at the device scale. */

@@ -29,7 +29,8 @@ pub struct WslMemory {
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Runs `wsl.exe` with a deadline: a WSL service that is starting or stuck must not hold up the
-/// window that asked.
+/// window that asked. Drains `stdout` on a reader thread before waiting so a large output cannot
+/// deadlock on a full pipe buffer, and rejects non-zero exit statuses.
 fn run(args: &[&str], deadline: Duration) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
@@ -43,26 +44,42 @@ fn run(args: &[&str], deadline: Duration) -> Option<Vec<u8>> {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        out
+    });
     let started = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() < deadline => std::thread::sleep(Duration::from_millis(50)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = reader.join();
                 return None;
             }
         }
-    }
-    let mut out = Vec::new();
-    child.stdout.take()?.read_to_end(&mut out).ok()?;
-    Some(out)
+    };
+    let out = reader.join().ok()?;
+    status.success().then_some(out)
 }
 
-/// `wsl -l` output is UTF-16 on older builds even with `WSL_UTF8` set; both are accepted.
+/// `wsl -l` output is UTF-16LE on older builds even with `WSL_UTF8` set; both UTF-16LE (with or
+/// without BOM) and UTF-8 are accepted.
 fn decode(bytes: &[u8]) -> String {
-    let looks_utf16 = bytes.len() >= 2 && bytes.iter().skip(1).step_by(2).filter(|b| **b == 0).count() * 2 >= bytes.len() / 2;
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    let odd_nulls = bytes.iter().skip(1).step_by(2).filter(|b| **b == 0).count();
+    let even_nulls = bytes.iter().step_by(2).filter(|b| **b == 0).count();
+    let looks_utf16 = bytes.len() >= 2 && bytes.len() % 2 == 0 && odd_nulls > 0 && odd_nulls >= even_nulls;
     if looks_utf16 {
         let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         String::from_utf16_lossy(&units)
@@ -101,13 +118,20 @@ pub fn parse_meminfo(text: &str) -> Option<WslMemory> {
 }
 
 /// The VM's memory as Linux sees it, or `None` when WSL is not running or does not answer.
+/// Tries each running distro in turn so non-shell data distros like `docker-desktop-data` are
+/// skipped cleanly.
 pub fn memory() -> Option<WslMemory> {
     let distros = parse_distros(&decode(&run(&["--list", "--running", "--quiet"], Duration::from_secs(4))?));
-    let first = distros.first()?.clone();
-    let meminfo = run(&["-d", &first, "--exec", "cat", "/proc/meminfo"], Duration::from_secs(4))?;
-    let mut memory = parse_meminfo(&decode(&meminfo))?;
-    memory.distros = distros;
-    Some(memory)
+    for distro in &distros {
+        let Some(meminfo) = run(&["-d", distro, "--exec", "cat", "/proc/meminfo"], Duration::from_secs(4)) else {
+            continue;
+        };
+        if let Some(mut memory) = parse_meminfo(&decode(&meminfo)) {
+            memory.distros = distros;
+            return Some(memory);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -127,6 +151,11 @@ mod tests {
     fn distribution_names_come_out_of_either_encoding() {
         let utf16: Vec<u8> = "Ubuntu\r\ndocker-desktop\r\n".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
         assert_eq!(parse_distros(&decode(&utf16)), vec!["Ubuntu", "docker-desktop"]);
+        let mut with_bom = vec![0xFF, 0xFE];
+        with_bom.extend("Debian\r\n".encode_utf16().flat_map(|u| u.to_le_bytes()));
+        assert_eq!(parse_distros(&decode(&with_bom)), vec!["Debian"]);
+        let cjk_utf16: Vec<u8> = "测试发行版\r\n".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        assert_eq!(parse_distros(&decode(&cjk_utf16)), vec!["测试发行版"]);
         assert_eq!(parse_distros(&decode(b"Ubuntu\n\n")), vec!["Ubuntu"]);
     }
 

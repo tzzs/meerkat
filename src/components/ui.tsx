@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -153,6 +154,7 @@ interface ChartProps {
   color: string;
   variant?: "area" | "line" | "bars";
   height?: number;
+  label?: string;
 }
 
 /**
@@ -160,16 +162,19 @@ interface ChartProps {
  * series (an idle disk, a GPU at zero) is the same drawing and is not drawn again.
  */
 function sameChart(a: ChartProps, b: ChartProps): boolean {
-  if (a.ceiling !== b.ceiling || a.color !== b.color || a.variant !== b.variant || a.height !== b.height) return false;
+  if (
+    a.ceiling !== b.ceiling ||
+    a.color !== b.color ||
+    a.variant !== b.variant ||
+    a.height !== b.height ||
+    a.label !== b.label
+  ) {
+    return false;
+  }
   if (a.values === b.values) return true;
   if (a.values.length !== b.values.length) return false;
   for (let i = 0; i < a.values.length; i++) if (a.values[i] !== b.values[i]) return false;
   return true;
-}
-
-/** A stable id per colour, so two charts of two metrics never share one gradient. */
-function gradientId(color: string) {
-  return `chart-${color.replace(/[^a-z0-9]/gi, "").toLowerCase()}`;
 }
 
 /**
@@ -202,16 +207,18 @@ function curvedLine(points: readonly [number, number][], height: number): string
   return path;
 }
 
-export const Chart = memo(function Chart({ values, ceiling, color, variant = "area", height = 56 }: ChartProps) {
+export const Chart = memo(function Chart({ values, ceiling, color, variant = "area", height = 56, label }: ChartProps) {
+  const gradId = useId();
   const width = 240;
   const held = useHeldCeiling(values.length > 0 ? Math.max(...values) : 0);
   const top = ceiling ?? held;
+  const ariaLabel = label ?? (variant === "line" ? "Sparkline" : "Chart");
   // No samples yet draws an empty chart, not a line along zero that nobody measured.
   if (values.length === 0) {
     return variant === "bars" ? (
       <div className="bars" style={{ height }} />
     ) : (
-      <svg className="chart" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" />
+      <svg className="chart" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={ariaLabel} />
     );
   }
   const normalized = values.map((v) => Math.min(1, Math.max(0, v / top)));
@@ -235,11 +242,11 @@ export const Chart = memo(function Chart({ values, ceiling, color, variant = "ar
   const line = curvedLine(points, height);
   const area = `${line} L${width},${height} L0,${height} Z`;
   return (
-    <svg className="chart" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img">
+    <svg className="chart" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={ariaLabel}>
       <defs>
         {/* Vitals' area is a gradient out of the tint rather than a flat wash: it fades to
             nothing at the floor, so the chart stays legible over any surface. */}
-        <linearGradient id={gradientId(color)} x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity={0.32} />
           <stop offset="100%" stopColor={color} stopOpacity={0} />
         </linearGradient>
@@ -253,7 +260,7 @@ export const Chart = memo(function Chart({ values, ceiling, color, variant = "ar
           <path d={[0, 1, 2, 3, 4].map((i) => `M0 ${((height * i) / 4).toFixed(1)}H${width}`).join("")} fill="none" />
         </g>
       )}
-      {variant === "area" && <path d={area} fill={`url(#${gradientId(color)})`} />}
+      {variant === "area" && <path d={area} fill={`url(#${gradId})`} />}
       <path
         d={line}
         fill="none"

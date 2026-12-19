@@ -277,6 +277,51 @@ pub fn quit_app(state: State<'_, AppState>, key: String, force: bool) -> QuitRes
     result
 }
 
+/// Closes or ends a single process belonging to an application in the latest snapshot.
+#[tauri::command(async)]
+pub fn quit_process(state: State<'_, AppState>, pid: u32, force: bool) -> QuitResult {
+    use crate::quit::{self, QuitError};
+
+    let (taken_at_ms, app) = {
+        let latest = state.latest.read().unwrap_or_else(|p| p.into_inner());
+        let Some(snapshot) = latest.as_ref() else {
+            return QuitError::NoReading.refusal(force);
+        };
+        (
+            snapshot.taken_at_ms,
+            snapshot
+                .apps
+                .iter()
+                .find(|a| a.pids.contains(&pid) || a.main_pid == pid)
+                .cloned(),
+        )
+    };
+    let Some(app) = app else {
+        return QuitError::Gone.refusal(force);
+    };
+    let proc_exe = state
+        .processes
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .find(|p| p.pid == pid && !p.exe.is_empty())
+        .map(|p| p.exe.clone());
+    let expected_exe = proc_exe.as_deref().unwrap_or(&app.exe_path);
+
+    let family = quit::own_family();
+    let result = match quit::quit_policy(&app, &family).permits(force) {
+        Err(why) => why.refusal(force),
+        Ok(()) => quit::quit_one(&app, pid, expected_exe, taken_at_ms, force, &family),
+    };
+    crate::diag::info(format!(
+        "quit_process: {} asked {}, {}",
+        if force { "force" } else { "graceful" },
+        result.asked,
+        result.error.as_deref().unwrap_or("ok"),
+    ));
+    result
+}
+
 /// A clean exit for the window's own Quit: closing the window only hides it, so without this a
 /// Meerkat whose tray icons are hidden by Windows could not be ended from where the user is.
 #[tauri::command]
@@ -532,8 +577,11 @@ mod tests {
 /// The connected Bluetooth devices and what their batteries can honestly say. Read on demand: a
 /// GATT read can take seconds per device, so it never runs on a sampler tick.
 #[tauri::command]
-pub async fn bluetooth_devices() -> Vec<crate::bluetooth::Device> {
-    tauri::async_runtime::spawn_blocking(crate::bluetooth::scan).await.unwrap_or_default()
+pub async fn bluetooth_devices(force: Option<bool>) -> Vec<crate::bluetooth::Device> {
+    let force = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || crate::bluetooth::scan_with_force(force))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]

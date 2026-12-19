@@ -1,14 +1,25 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, FolderOpen, X } from "lucide-react";
 import { cpuDisplay, formatBytes, formatDuration, formatPercent, formatRate, formatTime } from "../lib/format";
 import { ipc } from "../lib/ipc";
+import { quitMessageKey } from "../lib/quit";
+import { buildSeries, formatAxisTime, historyCeiling } from "../lib/series";
 import { useStore, type AppSeed } from "../lib/store";
 import { appLabel } from "../lib/apps";
 import { useLoaded } from "../lib/use-loaded";
-import type { AppInfo, AppPoint, Priority, ProcessRow, WslMemory } from "../lib/types";
+import type { AppInfo, AppPoint, HistoryPoint, Priority, ProcessRow, WslMemory } from "../lib/types";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import { AppIcon, Chart, Stat } from "./ui";
+import { AppIcon, HistoryPlot, Stat } from "./ui";
 import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogActions,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
 import { ToggleChip, ToggleGroup } from "./ui/toggle-group";
 import { Sheet, SheetClose, SheetContent } from "./ui/sheet";
 import { Hint } from "./ui/tooltip";
@@ -68,9 +79,32 @@ const HISTORY_RANGES = [
  * always used this much, or did it start growing yesterday".
  */
 function AppHistory({ appKey }: { appKey: string }) {
-  const { t, units } = useStore();
+  const { t, units, snapshot } = useStore();
   const [range, setRange] = useState<number>(86_400);
   const points = useLoaded(() => ipc.appSeries(appKey, range), [] as AppPoint[], [appKey, range]);
+  const toMs = snapshot?.takenAtMs ?? Date.now();
+  const fromMs = toMs - range * 1000;
+  const bucketSeconds = useMemo(() => {
+    if (points.length === 0) return 60;
+    const spans = points.map((p) => p.spanSeconds).filter((s) => Number.isFinite(s) && s > 0).sort((a, b) => a - b);
+    return spans.length > 0 ? Math.max(60, spans[Math.floor(spans.length / 2)]) : 60;
+  }, [points]);
+  const cpuBuilt = useMemo(() => {
+    const series: HistoryPoint[] = points.map((p) => ({
+      atMs: p.atMs,
+      value: cpuDisplay(p.cpuPercent, units),
+      secondary: null,
+    }));
+    return buildSeries(series, fromMs, toMs, bucketSeconds);
+  }, [points, units, fromMs, toMs, bucketSeconds]);
+  const memBuilt = useMemo(() => {
+    const series: HistoryPoint[] = points.map((p) => ({
+      atMs: p.atMs,
+      value: p.memoryBytes,
+      secondary: null,
+    }));
+    return buildSeries(series, fromMs, toMs, bucketSeconds);
+  }, [points, fromMs, toMs, bucketSeconds]);
   const cpuSeconds = points.reduce((sum, p) => sum + (p.cpuPercent / 100) * p.spanSeconds, 0);
   const written = points.reduce((sum, p) => sum + p.writeBytes, 0);
   const memory = points.length ? points.reduce((sum, p) => sum + p.memoryBytes, 0) / points.length : 0;
@@ -86,14 +120,30 @@ function AppHistory({ appKey }: { appKey: string }) {
           ))}
         </ToggleGroup>
       </div>
-      {points.length < 2 ? (
+      {!cpuBuilt.stats || !memBuilt.stats ? (
         <p className="empty faint">{t("history.appHistoryEmpty")}</p>
       ) : (
         <>
           <div className="stat-label mt-2">{t("metric.cpu")}</div>
-          <Chart values={points.map((p) => cpuDisplay(p.cpuPercent, units))} color="var(--m-cpu)" height={44} />
+          <HistoryPlot
+            built={cpuBuilt}
+            ceiling={historyCeiling("percent", cpuBuilt.stats.peak)}
+            color="var(--m-cpu)"
+            height={44}
+            label={t("metric.cpu")}
+          />
           <div className="stat-label mt-2">{t("metric.memory")}</div>
-          <Chart values={points.map((p) => p.memoryBytes)} color="var(--m-memory)" height={44} />
+          <HistoryPlot
+            built={memBuilt}
+            ceiling={historyCeiling("bytes", memBuilt.stats.peak)}
+            color="var(--m-memory)"
+            height={44}
+            label={t("metric.memory")}
+          />
+          <div className="history-scale faint mt-1">
+            <span>{formatAxisTime(fromMs, range, units.locale)}</span>
+            <span>{t("history.now")}</span>
+          </div>
           <p className="hint faint">
             {t("history.cpuTime", { value: formatDuration(cpuSeconds, units.locale, { short: true }) })} ·{" "}
             {formatBytes(memory, units)} · {t("history.written", { value: formatBytes(written, units) })}
@@ -254,7 +304,7 @@ async function copy(text: string): Promise<boolean> {
  * how long it has been running and how much it has read and written since.
  */
 export function AppDetailSheet() {
-  const { snapshot, detailKey, detailSeed, closeDetail, t, units, requestQuit } = useStore();
+  const { snapshot, detailKey, detailSeed, closeDetail, t, units, requestQuit, pushToast } = useStore();
   const live = snapshot?.apps.find((a) => a.key === detailKey) ?? null;
   // The last live reading of this app, kept on screen if it exits while the sheet is open.
   const lastLive = useRef<AppInfo | null>(null);
@@ -270,8 +320,12 @@ export function AppDetailSheet() {
   const app = detailKey ? current : shown.current;
   const processes = useProcesses(live ? detailKey : null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [quitProc, setQuitProc] = useState<{ row: ProcessRow; preferForce: boolean } | null>(null);
 
-  useEffect(() => setNotice(null), [detailKey]);
+  useEffect(() => {
+    setNotice(null);
+    setQuitProc(null);
+  }, [detailKey]);
 
   if (!app) return null;
   const running = Boolean(live);
@@ -338,7 +392,7 @@ export function AppDetailSheet() {
           </section>
           )}
 
-          {running && app.key === "image:vmmemwsl" && <WslBreakdown />}
+          {running && (app.key === "image:vmmemwsl" || app.key === "image:vmmem") && <WslBreakdown />}
 
           {running && <AppControls app={app} onNotice={say} />}
 
@@ -350,7 +404,15 @@ export function AppDetailSheet() {
               <div className="flex items-center gap-1">
                 <code className="min-w-0 flex-1 truncate font-num text-[11.5px] text-ink-2">{app.project}</code>
                 <Hint label={t("detail.openFolder")}>
-                  <Button variant="tool" aria-label={t("detail.openFolder")} onClick={() => ipc.openProject(app.key)}>
+                  <Button
+                    variant="tool"
+                    aria-label={t("detail.openFolder")}
+                    onClick={() =>
+                      void ipc.openProject(app.key).then((error) => {
+                        if (error) pushToast({ tone: "danger", text: t("detail.openFailed", { reason: error }) });
+                      })
+                    }
+                  >
                     <FolderOpen aria-hidden className="size-3.5" />
                   </Button>
                 </Hint>
@@ -375,7 +437,15 @@ export function AppDetailSheet() {
                   </Button>
                 </Hint>
                 <Hint label={t("detail.reveal")}>
-                  <Button variant="tool" aria-label={t("detail.reveal")} onClick={() => ipc.revealInExplorer(app.exePath)}>
+                  <Button
+                    variant="tool"
+                    aria-label={t("detail.reveal")}
+                    onClick={() =>
+                      void ipc.revealInExplorer(app.exePath).then((error) => {
+                        if (error) pushToast({ tone: "danger", text: t("detail.revealFailed", { reason: error }) });
+                      })
+                    }
+                  >
                     <FolderOpen aria-hidden className="size-3.5" />
                   </Button>
                 </Hint>
@@ -432,9 +502,10 @@ export function AppDetailSheet() {
             <div className="divide-y divide-[var(--line)]">
               {processes.map((row) => {
                 const command = row.commandLine.join(" ");
+                const canEndRow = app.canQuit && row.canQuit;
                 return (
-                  <div key={row.pid} className="py-1.5">
-                    <div className="flex items-baseline gap-2 text-[12.5px]">
+                  <div key={row.pid} className="group py-1.5">
+                    <div className="flex items-center gap-2 text-[12.5px]">
                       <span className="min-w-0 flex-1 truncate">
                         {row.name} <span className="font-num text-[11px] text-ink-3">{row.pid}</span>
                       </span>
@@ -442,6 +513,25 @@ export function AppDetailSheet() {
                         {formatPercent(cpuDisplay(row.cpuPercent, units), units.locale, row.cpuPercent >= 10 ? 0 : 1)}
                       </span>
                       <span className="w-[72px] text-right font-num text-[11.5px]">{formatBytes(row.memoryBytes, units)}</span>
+                      {canEndRow && (
+                        <Hint label={t("detail.quitProcess", { pid: row.pid })}>
+                          <button
+                            type="button"
+                            className="row-quit opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
+                            aria-label={t("detail.quitProcess", { pid: row.pid })}
+                            onClick={() => setQuitProc({ row, preferForce: false })}
+                          >
+                            ×
+                          </button>
+                        </Hint>
+                      )}
+                    </div>
+                    <div className="font-num text-[10.5px] text-ink-3">
+                      {t("detail.privateMemory", { value: formatBytes(row.privateBytes, units) })}
+                      {" · "}
+                      {t("detail.threads", { count: row.threads })}
+                      {" · "}
+                      {t("detail.handles", { count: row.handles })}
                     </div>
                     {command ? (
                       <Hint className="max-w-[440px] break-all font-num text-[11px]" label={command}>
@@ -472,6 +562,74 @@ export function AppDetailSheet() {
           )}
         </footer>
       </SheetContent>
+      <Dialog open={quitProc !== null} onOpenChange={(open) => !open && setQuitProc(null)}>
+        <DialogContent
+          label={
+            quitProc
+              ? t("detail.confirmQuitProcess", { name: quitProc.row.name, pid: quitProc.row.pid })
+              : t("action.quitApp")
+          }
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {quitProc ? t("detail.confirmQuitProcess", { name: quitProc.row.name, pid: quitProc.row.pid }) : ""}
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              {t("detail.confirmQuitProcessBody")}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogActions>
+            <DialogClose>
+              <Button variant="chip" data-autofocus autoFocus>
+                {t("action.cancel")}
+              </Button>
+            </DialogClose>
+            <span className="spacer" />
+            <Button
+              variant="danger"
+              className={
+                quitProc?.preferForce
+                  ? "border-transparent bg-destructive text-destructive-foreground hover:bg-destructive"
+                  : undefined
+              }
+              onClick={() => {
+                if (!quitProc) return;
+                const { row } = quitProc;
+                setQuitProc(null);
+                void ipc.quitProcess(row.pid, true).then((result) => {
+                  const outcome = quitMessageKey(result);
+                  pushToast({
+                    tone: outcome.tone,
+                    text: t(outcome.key, { name: `${row.name} (${row.pid})`, count: outcome.count }),
+                  });
+                });
+              }}
+            >
+              {t("action.forceQuit")}
+            </Button>
+            <Button
+              variant={quitProc?.preferForce ? "chip" : "primary"}
+              onClick={() => {
+                if (!quitProc) return;
+                const { row } = quitProc;
+                setQuitProc(null);
+                void ipc.quitProcess(row.pid, false).then((result) => {
+                  const outcome = quitMessageKey(result);
+                  pushToast({
+                    tone: outcome.tone,
+                    text: t(outcome.key, { name: `${row.name} (${row.pid})`, count: outcome.count }),
+                    action: outcome.offerForce
+                      ? { label: t("action.forceQuit"), run: () => setQuitProc({ row, preferForce: true }) }
+                      : undefined,
+                  });
+                });
+              }}
+            >
+              {t("action.quitApp")}
+            </Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
     </Sheet>
   );
 }

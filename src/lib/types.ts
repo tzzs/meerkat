@@ -359,6 +359,7 @@ export type BluetoothBattery =
   | { state: "noAnswer" };
 
 export interface BluetoothDevice {
+  id?: string;
   name: string;
   kind: BluetoothKind;
   connected: boolean;

@@ -11,12 +11,15 @@ use windows::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW, W
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, IPersistFile, STGM_READ};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
-    REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW,
+    REG_BINARY, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW,
     RegQueryInfoKeyW, RegQueryValueExW, RegSetValueExW,
 };
 use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const STARTUP_APPROVED_RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+const STARTUP_APPROVED_RUN32: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32";
+const STARTUP_APPROVED_FOLDER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
 const BACKUP_FILE: &str = "startup-backups.json";
 static NEXT_BACKUP: AtomicU64 = AtomicU64::new(0);
 
@@ -181,8 +184,8 @@ pub struct StartupSnapshot {
 
 #[derive(Clone, Debug)]
 enum NativeEntry {
-    Registry { payload: RegistryPayload, exists: bool },
-    Shortcut { original_path: PathBuf, active_path: PathBuf, conflict: bool },
+    Registry { payload: RegistryPayload, exists: bool, approved_disabled: bool },
+    Shortcut { original_path: PathBuf, active_path: PathBuf, logical_name: String, approved_disabled: bool, conflict: bool },
     UnsupportedFile,
 }
 
@@ -218,7 +221,7 @@ impl Store {
         }
     }
 
-    pub fn list(&self) -> Result<StartupSnapshot, StartupErrorCode> {
+    fn build_observations(&self) -> (Vec<Observation>, Vec<StartupWarning>) {
         let (mut observations, mut warnings) = self.scan();
         if self.backup_error {
             warnings.push(StartupWarning { source: None, code: StartupErrorCode::BackupUnavailable });
@@ -236,9 +239,14 @@ impl Store {
             let item = disabled_registry_item(&record.backup, payload, &self.own_exe);
             observations.push(Observation {
                 item,
-                native: NativeEntry::Registry { payload: payload.clone(), exists: false },
+                native: NativeEntry::Registry { payload: payload.clone(), exists: false, approved_disabled: false },
             });
         }
+        (observations, warnings)
+    }
+
+    pub fn list(&self) -> Result<StartupSnapshot, StartupErrorCode> {
+        let (mut observations, warnings) = self.build_observations();
         observations.sort_by(|a, b| {
             a.item.name.to_lowercase().cmp(&b.item.name.to_lowercase()).then_with(|| a.item.id.cmp(&b.item.id))
         });
@@ -256,11 +264,17 @@ impl Store {
             return Err(StartupErrorCode::Unsupported);
         }
         match &observation.native {
-            NativeEntry::Registry { payload, .. } => {
+            NativeEntry::Registry { payload, exists, approved_disabled } => {
                 if enabled {
-                    let record = self.disable_backup(id)?.ok_or(StartupErrorCode::BackupUnavailable)?;
-                    restore_registry(record.backup.source, &record.payload)?;
-                    self.mark_restored(&record.backup.id)?;
+                    if *exists && *approved_disabled {
+                        set_startup_approved_enabled(observation.item.source, &payload.name)?;
+                        self.mark_restored(id)?;
+                    } else {
+                        let record = self.disable_backup(id)?.ok_or(StartupErrorCode::BackupUnavailable)?;
+                        restore_registry(record.backup.source, &record.payload)?;
+                        clear_startup_approved_if_disabled(record.backup.source, &payload.name);
+                        self.mark_restored(&record.backup.id)?;
+                    }
                 } else {
                     let record = self.registry_backup(&observation.item, payload.clone(), BackupOperation::Disable)?;
                     self.records.push(record.clone());
@@ -271,12 +285,16 @@ impl Store {
                     }
                 }
             }
-            NativeEntry::Shortcut { original_path, active_path, .. } => {
+            NativeEntry::Shortcut { original_path, active_path, logical_name, approved_disabled, .. } => {
                 if enabled {
-                    if !original_path.exists() {
-                        rename_no_replace(active_path, original_path)?;
+                    if *approved_disabled {
+                        set_startup_approved_enabled(observation.item.source, logical_name)?;
+                        self.mark_restored(id)?;
+                    } else {
+                        enable_shortcut_file(original_path, active_path)?;
+                        clear_startup_approved_if_disabled(observation.item.source, logical_name);
+                        self.mark_restored(id)?;
                     }
-                    self.mark_restored(id)?;
                 } else {
                     let record = self.shortcut_backup(&observation.item, original_path, active_path, BackupOperation::Disable)?;
                     self.records.push(record.clone());
@@ -300,7 +318,7 @@ impl Store {
             return Err(StartupErrorCode::Unsupported);
         }
         match &observation.native {
-            NativeEntry::Registry { payload, exists: true } => {
+            NativeEntry::Registry { payload, exists: true, .. } => {
                 let record = self.registry_backup(&observation.item, payload.clone(), BackupOperation::Delete)?;
                 self.records.push(record.clone());
                 self.save_records()?;
@@ -309,7 +327,23 @@ impl Store {
                     return Err(error);
                 }
             }
-            NativeEntry::Registry { .. } => return Err(StartupErrorCode::NotFound),
+            NativeEntry::Registry { payload, exists: false, .. } => {
+                let previous = self.records.clone();
+                for record in &mut self.records {
+                    if record.backup.item_id == id
+                        && !record.backup.restored
+                        && record.backup.operation == BackupOperation::Disable
+                    {
+                        record.backup.restored = true;
+                    }
+                }
+                let record = self.registry_backup(&observation.item, payload.clone(), BackupOperation::Delete)?;
+                self.records.push(record);
+                if let Err(error) = self.save_records() {
+                    self.records = previous;
+                    return Err(error);
+                }
+            }
             NativeEntry::Shortcut { original_path, active_path, .. } => {
                 let record = self.shortcut_backup(&observation.item, original_path, active_path, BackupOperation::Delete)?;
                 self.records.push(record.clone());
@@ -378,24 +412,12 @@ impl Store {
     }
 
     fn observation(&self, id: &str, expected_revision: &str) -> Result<Observation, StartupErrorCode> {
-        let snapshot = self.list()?;
-        let item = snapshot.items.into_iter().find(|item| item.id == id).ok_or(StartupErrorCode::NotFound)?;
-        if item.revision != expected_revision {
+        let (observations, _) = self.build_observations();
+        let observation = observations.into_iter().find(|entry| entry.item.id == id).ok_or(StartupErrorCode::NotFound)?;
+        if observation.item.revision != expected_revision {
             return Err(StartupErrorCode::Changed);
         }
-        let (observations, _) = self.scan();
-        if let Some(observation) = observations.into_iter().find(|entry| entry.item.id == id) {
-            if observation.item.revision != expected_revision {
-                return Err(StartupErrorCode::Changed);
-            }
-            return Ok(observation);
-        }
-        let record = self.disable_backup(id)?.ok_or(StartupErrorCode::NotFound)?;
-        let BackupPayload::Registry(payload) = &record.payload else { return Err(StartupErrorCode::NotFound) };
-        Ok(Observation {
-            item: disabled_registry_item(&record.backup, payload, &self.own_exe),
-            native: NativeEntry::Registry { payload: payload.clone(), exists: false },
-        })
+        Ok(observation)
     }
 
     fn ensure_writable(&self, item: &StartupItem) -> Result<(), StartupErrorCode> {
@@ -505,6 +527,20 @@ fn ensure_writable_actions(item: &mut StartupItem) {
     }
 }
 
+fn enable_shortcut_file(original_path: &Path, active_path: &Path) -> Result<(), StartupErrorCode> {
+    if original_path.exists() {
+        return Err(StartupErrorCode::DestinationExists);
+    }
+    rename_no_replace(active_path, original_path)
+}
+
+/// In Windows' `StartupApproved` keys, each `REG_BINARY` value begins with a status byte:
+/// even (`0x00`, `0x02`, `0x06`, …) means enabled; odd (`0x03`, `0x07`, …) means disabled
+/// by Task Manager or Windows Settings.
+fn startup_approved_enabled(bytes: &[u8]) -> Option<bool> {
+    bytes.first().map(|status| status & 1 == 0)
+}
+
 fn registry_item(
     source: StartupSource,
     name: String,
@@ -512,6 +548,19 @@ fn registry_item(
     raw: String,
     modified_at_ms: Option<u64>,
     own_exe: &Path,
+) -> Observation {
+    registry_item_with_state(source, name, kind, raw, modified_at_ms, own_exe, true, false)
+}
+
+fn registry_item_with_state(
+    source: StartupSource,
+    name: String,
+    kind: RegistryValueKind,
+    raw: String,
+    modified_at_ms: Option<u64>,
+    own_exe: &Path,
+    enabled: bool,
+    approved_disabled: bool,
 ) -> Observation {
     let (_, arguments, file_path) = parse_command(&raw);
     let mut risks = Vec::new();
@@ -526,7 +575,7 @@ fn registry_item(
     if protected {
         risks.push(StartupRisk::UnsupportedEntry);
     }
-    let revision = stable_id(&format!("{source:?}:{name}:{kind:?}:{raw}"));
+    let revision = stable_id(&format!("{source:?}:{name}:{kind:?}:{raw}:{enabled}"));
     let mut item = StartupItem {
         id: stable_id(&format!("{source:?}:{}", name.to_lowercase())),
         revision,
@@ -535,7 +584,7 @@ fn registry_item(
         arguments,
         source,
         location: source.location().to_string(),
-        enabled: true,
+        enabled,
         modified_at_ms,
         modified_time_kind: if modified_at_ms.is_some() { ModifiedTimeKind::RegistryKey } else { ModifiedTimeKind::Unknown },
         file_path,
@@ -549,7 +598,11 @@ fn registry_item(
         item.reveal_path = Some(path);
     }
     ensure_writable_actions(&mut item);
-    let native = NativeEntry::Registry { payload: RegistryPayload { name: item.name.clone(), value_kind: kind, value: item.command.clone().unwrap_or_default() }, exists: true };
+    let native = NativeEntry::Registry {
+        payload: RegistryPayload { name: item.name.clone(), value_kind: kind, value: item.command.clone().unwrap_or_default() },
+        exists: true,
+        approved_disabled,
+    };
     Observation { item, native }
 }
 
@@ -563,8 +616,18 @@ fn disabled_registry_item(backup: &StartupBackup, payload: &RegistryPayload, own
 }
 
 fn folder_item(source: StartupSource, path: &Path, enabled: bool, own_exe: &Path) -> Observation {
+    folder_item_with_state(source, path, enabled, false, own_exe)
+}
+
+fn folder_item_with_state(
+    source: StartupSource,
+    path: &Path,
+    enabled: bool,
+    approved_disabled: bool,
+    own_exe: &Path,
+) -> Observation {
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_string();
-    let logical = if enabled { name.clone() } else { name.strip_suffix(".disabled").unwrap_or(&name).to_string() };
+    let logical = if enabled || approved_disabled { name.clone() } else { name.strip_suffix(".disabled").unwrap_or(&name).to_string() };
     let display_name = Path::new(&logical).file_stem().and_then(|name| name.to_str()).unwrap_or(&logical).to_string();
     let original_path = path.with_file_name(&logical);
     let active_path = path.to_path_buf();
@@ -579,7 +642,7 @@ fn folder_item(source: StartupSource, path: &Path, enabled: bool, own_exe: &Path
     add_target_risks(&mut risks, file_path.as_deref(), &arguments);
     let protected = file_path.as_deref().is_some_and(|path| is_meerkat_target(path, own_exe));
     let modified_at_ms = fs::metadata(path).ok().and_then(|meta| modified_ms(&meta));
-    let revision = stable_id(&format!("{source:?}:{}:{}:{}:{}", logical.to_lowercase(), enabled, fs::metadata(path).ok().map(|meta| meta.len()).unwrap_or_default(), modified_at_ms.unwrap_or_default()));
+    let revision = stable_id(&format!("{source:?}:{}:{}:{}:{}:{}", logical.to_lowercase(), enabled, approved_disabled, fs::metadata(path).ok().map(|meta| meta.len()).unwrap_or_default(), modified_at_ms.unwrap_or_default()));
     let mut item = StartupItem {
         id: stable_id(&format!("{source:?}:{}", logical.to_lowercase())),
         revision,
@@ -599,7 +662,16 @@ fn folder_item(source: StartupSource, path: &Path, enabled: bool, own_exe: &Path
         protected,
     };
     ensure_writable_actions(&mut item);
-    Observation { item, native: NativeEntry::Shortcut { original_path, active_path, conflict: false } }
+    Observation {
+        item,
+        native: NativeEntry::Shortcut {
+            original_path,
+            active_path,
+            logical_name: logical,
+            approved_disabled,
+            conflict: false,
+        },
+    }
 }
 
 fn unsupported_file_item(source: StartupSource, path: &Path) -> Observation {
@@ -641,6 +713,7 @@ fn scan_registry(source: StartupSource) -> Result<Vec<Observation>, StartupError
         return Err(StartupErrorCode::Unsupported);
     }
     let key = open_registry(source, false)?;
+    let approved = read_startup_approved(source);
     let modified_at_ms = registry_modified_ms(&key);
     let own_exe = std::env::current_exe().unwrap_or_default();
     let mut entries = Vec::new();
@@ -655,13 +728,15 @@ fn scan_registry(source: StartupSource) -> Result<Vec<Observation>, StartupError
             Ok(RegistryRead::End) => break,
             Err(error) => return Err(error),
         };
-        entries.push(registry_item(source, name, kind, raw, modified_at_ms, &own_exe));
+        let approved_disabled = approved.get(&name.to_lowercase()).copied() == Some(false);
+        entries.push(registry_item_with_state(source, name, kind, raw, modified_at_ms, &own_exe, !approved_disabled, approved_disabled));
         index += 1;
     }
     Ok(entries)
 }
 fn scan_folder(source: StartupSource, folder: &Path) -> Result<Vec<Observation>, StartupErrorCode> {
     let own_exe = std::env::current_exe().unwrap_or_default();
+    let approved = read_startup_approved(source);
     let mut entries = Vec::new();
     let read = fs::read_dir(folder).map_err(map_io)?;
     for entry in read {
@@ -677,7 +752,8 @@ fn scan_folder(source: StartupSource, folder: &Path) -> Result<Vec<Observation>,
         }
         let lower = name.to_lowercase();
         if lower.ends_with(".lnk") {
-            entries.push(folder_item(source, &path, true, &own_exe));
+            let approved_disabled = approved.get(&lower).copied() == Some(false);
+            entries.push(folder_item_with_state(source, &path, !approved_disabled, approved_disabled, &own_exe));
         } else if lower.ends_with(".lnk.disabled") {
             entries.push(folder_item(source, &path, false, &own_exe));
         } else {
@@ -740,8 +816,107 @@ fn open_registry(source: StartupSource, write: bool) -> Result<RegKey, StartupEr
     }
 }
 
+fn open_startup_approved(source: StartupSource, write: bool) -> Result<RegKey, StartupErrorCode> {
+    let (root, view, subkey_str): (HKEY, Option<windows::Win32::System::Registry::REG_SAM_FLAGS>, &str) = match source {
+        StartupSource::UserRun => (HKEY_CURRENT_USER, None, STARTUP_APPROVED_RUN),
+        StartupSource::MachineRun64 => (HKEY_LOCAL_MACHINE, Some(KEY_WOW64_64KEY), STARTUP_APPROVED_RUN),
+        StartupSource::MachineRun32 => (HKEY_LOCAL_MACHINE, Some(KEY_WOW64_64KEY), STARTUP_APPROVED_RUN32),
+        StartupSource::UserStartupFolder => (HKEY_CURRENT_USER, None, STARTUP_APPROVED_FOLDER),
+        StartupSource::CommonStartupFolder => (HKEY_LOCAL_MACHINE, Some(KEY_WOW64_64KEY), STARTUP_APPROVED_FOLDER),
+    };
+    let mut access = if write { KEY_SET_VALUE } else { KEY_READ };
+    if let Some(view) = view {
+        access = access | view;
+    }
+    let subkey = wide(subkey_str);
+    let mut key = HKEY::default();
+    let status = unsafe { RegOpenKeyExW(root, PCWSTR(subkey.as_ptr()), None, access, &mut key) };
+    if status == ERROR_SUCCESS {
+        Ok(RegKey(key))
+    } else {
+        Err(map_win32(status.0))
+    }
+}
+
+fn read_startup_approved(source: StartupSource) -> HashMap<String, bool> {
+    let mut map = HashMap::new();
+    let Ok(key) = open_startup_approved(source, false) else {
+        return map;
+    };
+    let mut index = 0u32;
+    let mut name = vec![0u16; 512];
+    loop {
+        let mut name_len = name.len() as u32;
+        let mut kind = 0u32;
+        let status = unsafe {
+            RegEnumValueW(key.0, index, Some(PWSTR(name.as_mut_ptr())), &mut name_len, None, Some(&mut kind), None, None)
+        };
+        if status == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if status == ERROR_MORE_DATA {
+            name.resize((name_len as usize + 1).max(name.len() * 2), 0);
+            continue;
+        }
+        if status != ERROR_SUCCESS {
+            break;
+        }
+        index += 1;
+        if REG_VALUE_TYPE(kind) != REG_BINARY {
+            continue;
+        }
+        let end = name.iter().position(|value| *value == 0).unwrap_or(name_len as usize);
+        let value_name = String::from_utf16_lossy(&name[..end]);
+        if let Some(bytes) = query_binary_value(&key, &value_name) {
+            if let Some(enabled) = startup_approved_enabled(&bytes) {
+                map.insert(value_name.to_lowercase(), enabled);
+            }
+        }
+    }
+    map
+}
+
+fn query_binary_value(key: &RegKey, name: &str) -> Option<Vec<u8>> {
+    let value_name = wide(name);
+    for _ in 0..3 {
+        let mut kind = REG_VALUE_TYPE::default();
+        let mut size = 0u32;
+        let status = unsafe { RegQueryValueExW(key.0, PCWSTR(value_name.as_ptr()), None, Some(&mut kind), None, Some(&mut size)) };
+        if status != ERROR_SUCCESS || kind != REG_BINARY || size == 0 {
+            return None;
+        }
+        let mut bytes = vec![0u8; size as usize];
+        let mut written = size;
+        let status = unsafe { RegQueryValueExW(key.0, PCWSTR(value_name.as_ptr()), None, Some(&mut kind), Some(bytes.as_mut_ptr()), Some(&mut written)) };
+        if status == ERROR_MORE_DATA {
+            continue;
+        }
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        bytes.truncate(written as usize);
+        return Some(bytes);
+    }
+    None
+}
+
+fn set_startup_approved_enabled(source: StartupSource, name: &str) -> Result<(), StartupErrorCode> {
+    let key = open_startup_approved(source, true)?;
+    let value_name = wide(name);
+    // Windows Task Manager writes a 12-byte structure starting with 0x02 followed by a zeroed FILETIME when enabling.
+    let bytes: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let status = unsafe { RegSetValueExW(key.0, PCWSTR(value_name.as_ptr()), None, REG_BINARY, Some(&bytes)) };
+    if status == ERROR_SUCCESS { Ok(()) } else { Err(map_win32(status.0)) }
+}
+
+fn clear_startup_approved_if_disabled(source: StartupSource, name: &str) {
+    if read_startup_approved(source).get(&name.to_lowercase()).copied() == Some(false) {
+        let _ = set_startup_approved_enabled(source, name);
+    }
+}
+
 fn registry_value(key: &RegKey, index: u32) -> Result<RegistryRead, StartupErrorCode> {
-    let mut name = vec![0u16; 32768];
+    let mut name = vec![0u16; 512];
     loop {
         let mut name_len = name.len() as u32;
         let mut kind = 0u32;
@@ -752,7 +927,7 @@ fn registry_value(key: &RegKey, index: u32) -> Result<RegistryRead, StartupError
             return Ok(RegistryRead::End);
         }
         if status == ERROR_MORE_DATA {
-            name.resize((name_len as usize).max(name.len() * 2), 0);
+            name.resize((name_len as usize + 1).max(name.len() * 2), 0);
             continue;
         }
         if status != ERROR_SUCCESS {
@@ -1195,6 +1370,74 @@ mod tests {
         };
         let decoded: BackupRecord = serde_json::from_str(&serde_json::to_string(&record).unwrap()).unwrap();
         assert_eq!(decoded.payload, record.payload);
+    }
+
+    #[test]
+    fn startup_approved_status_byte_distinguishes_enabled_and_disabled() {
+        assert_eq!(startup_approved_enabled(&[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(true));
+        assert_eq!(startup_approved_enabled(&[0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(true));
+        assert_eq!(startup_approved_enabled(&[0x00, 0, 0, 0]), Some(true));
+        assert_eq!(startup_approved_enabled(&[0x03, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]), Some(false));
+        assert_eq!(startup_approved_enabled(&[0x07, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(false));
+        assert_eq!(startup_approved_enabled(&[]), None);
+    }
+
+    #[test]
+    fn deleting_a_disabled_registry_entry_records_a_delete_backup() {
+        let dir = temp_dir("delete-disabled-reg");
+        let fake_name = format!("MeerkatNonExistentStartup_{}", std::process::id());
+        let item_id = stable_id(&format!("{:?}:{}", StartupSource::UserRun, fake_name.to_lowercase()));
+        let record = BackupRecord {
+            backup: StartupBackup {
+                id: "disable-backup-1".into(),
+                item_id: item_id.clone(),
+                name: fake_name.clone(),
+                source: StartupSource::UserRun,
+                command: Some(r"C:\Tools\fake.exe".into()),
+                location: StartupSource::UserRun.location().into(),
+                created_at_ms: 100,
+                operation: BackupOperation::Disable,
+                restored: false,
+            },
+            payload: BackupPayload::Registry(RegistryPayload {
+                name: fake_name,
+                value_kind: RegistryValueKind::Sz,
+                value: r"C:\Tools\fake.exe".into(),
+            }),
+        };
+        fs::write(dir.join(BACKUP_FILE), serde_json::to_string(&[record]).unwrap()).unwrap();
+
+        let mut store = Store::open(&dir);
+        let item = store.list().unwrap().items.into_iter().find(|item| item.id == item_id).expect("disabled item is listed");
+        assert!(!item.enabled);
+
+        store.delete(&item.id, &item.revision).expect("deleting a disabled registry entry succeeds");
+
+        let after = store.list().unwrap();
+        assert!(after.items.iter().all(|entry| entry.id != item_id), "deleted item is no longer listed");
+        let delete_backups: Vec<_> = after.backups.iter().filter(|b| b.item_id == item_id).collect();
+        assert_eq!(delete_backups.len(), 1);
+        assert_eq!(delete_backups[0].operation, BackupOperation::Delete);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn re_enabling_a_disabled_shortcut_fails_when_destination_exists() {
+        let dir = temp_dir("enable-shortcut-conflict");
+        let original = dir.join("Notes.lnk");
+        let disabled = disabled_path(&original);
+        fs::write(&original, b"active replacement").unwrap();
+        fs::write(&disabled, b"disabled original").unwrap();
+
+        assert_eq!(enable_shortcut_file(&original, &disabled), Err(StartupErrorCode::DestinationExists));
+        assert_eq!(fs::read(&original).unwrap(), b"active replacement");
+        assert_eq!(fs::read(&disabled).unwrap(), b"disabled original");
+
+        fs::remove_file(&original).unwrap();
+        assert_eq!(enable_shortcut_file(&original, &disabled), Ok(()));
+        assert_eq!(fs::read(&original).unwrap(), b"disabled original");
+        assert!(!disabled.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -20,6 +20,7 @@ import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { Card, Pill } from "./ui";
 import { Dialog, DialogActions, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Hint } from "./ui/tooltip";
 
 type ToolId = "sound" | "bluetooth" | "perf" | "startup";
@@ -214,25 +215,33 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-        <label className="startup-filter">
-          <span className="sr-only">{t("startup.source")}</span>
-          <select className="find" value={source} onChange={(event) => setSource(event.target.value as StartupSourceFilter)}>
-            <option value="all">{t("startup.filter.allSources")}</option>
-            {STARTUP_SOURCES.map((entry) => (
-              <option key={entry} value={entry}>
-                {t(startupSourceKey(entry))}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="startup-filter">
-          <span className="sr-only">{t("startup.status")}</span>
-          <select className="find" value={status} onChange={(event) => setStatus(event.target.value as StartupStatusFilter)}>
-            <option value="all">{t("startup.filter.allStates")}</option>
-            <option value="enabled">{t("startup.filter.enabled")}</option>
-            <option value="disabled">{t("startup.filter.disabled")}</option>
-          </select>
-        </label>
+        <div className="startup-filter">
+          <Select value={source} onValueChange={(next) => setSource(next as StartupSourceFilter)}>
+            <SelectTrigger className="h-[30px] w-full min-w-0 text-[12px]" aria-label={t("startup.source")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("startup.filter.allSources")}</SelectItem>
+              {STARTUP_SOURCES.map((entry) => (
+                <SelectItem key={entry} value={entry}>
+                  {t(startupSourceKey(entry))}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="startup-filter">
+          <Select value={status} onValueChange={(next) => setStatus(next as StartupStatusFilter)}>
+            <SelectTrigger className="h-[30px] w-full min-w-0 text-[12px]" aria-label={t("startup.status")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("startup.filter.allStates")}</SelectItem>
+              <SelectItem value="enabled">{t("startup.filter.enabled")}</SelectItem>
+              <SelectItem value="disabled">{t("startup.filter.disabled")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
         <Button variant="chip" className="startup-refresh" onClick={refresh} disabled={loading}>
           <RefreshCw size={13} aria-hidden="true" />
           {t("startup.refresh")}
@@ -397,14 +406,15 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
             <p className="startup-dialog-warning">{t("startup.delete.allUsers")}</p>
           )}
           <DialogActions>
-            <Button variant="danger" onClick={confirmDelete}>
-              {t("startup.delete.confirm")}
-            </Button>
             <DialogClose>
-              <Button variant="chip" autoFocus>
+              <Button variant="chip" data-autofocus autoFocus>
                 {t("action.cancel")}
               </Button>
             </DialogClose>
+            <span className="spacer" />
+            <Button variant="danger" onClick={confirmDelete}>
+              {t("startup.delete.confirm")}
+            </Button>
           </DialogActions>
         </DialogContent>
       </Dialog>
@@ -416,12 +426,15 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
             <DialogDescription>{t("startup.restore.body", { name: restoreBackup?.name ?? "" })}</DialogDescription>
           </DialogHeader>
           <DialogActions>
+            <DialogClose>
+              <Button variant="chip" data-autofocus autoFocus>
+                {t("action.cancel")}
+              </Button>
+            </DialogClose>
+            <span className="spacer" />
             <Button variant="primary" onClick={confirmRestore}>
               {t("startup.restore.confirm")}
             </Button>
-            <DialogClose>
-              <Button variant="chip">{t("action.cancel")}</Button>
-            </DialogClose>
           </DialogActions>
         </DialogContent>
       </Dialog>

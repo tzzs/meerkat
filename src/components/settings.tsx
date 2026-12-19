@@ -207,6 +207,25 @@ function General({ settings, save }: { settings: Settings; save: (s: Settings) =
   const sample = snapshot;
   const logicalCores = snapshot?.machine.logicalCores ?? null;
   const cores = coresForPercent(settings.alerts.cpuPercent, logicalCores);
+  const powerMode = powerTabMode(snapshot);
+  const openWindowOptions: [string, string][] = [
+    ["overview", t("tab.overview")],
+    ["last", t("settings.openWindowLast")],
+    // Radix rejects two items with the same value where a native select just showed the
+    // first of them, so the tab list stops repeating overview.
+    ...settings.window.tabs
+      .filter((x) => x.visible && x.id !== "overview" && !(x.id === "battery" && powerMode === "hidden"))
+      .map(
+        (x) =>
+          [
+            x.id,
+            t(x.id === "battery" && powerMode === "thermal" ? "metric.temperature" : TAB_LABEL[x.id] ?? "tab.overview"),
+          ] as [string, string],
+      ),
+  ];
+  const openWindowValue = openWindowOptions.some(([value]) => value === settings.openWindowOn)
+    ? settings.openWindowOn
+    : "overview";
 
   /** A threshold's box, in the units the lists print it in (see alertFieldSpec). */
   const alertBox = (field: AlertField) => {
@@ -277,19 +296,7 @@ function General({ settings, save }: { settings: Settings; save: (s: Settings) =
       </Row>
       <Row label={t("settings.showSystemApps")}>{toggle(settings.showSystemAppsInLists, (v) => set("showSystemAppsInLists", v))}</Row>
       <Row label={t("settings.openWindowOn")}>
-        {select(
-          settings.openWindowOn,
-          [
-            ["overview", t("tab.overview")],
-            ["last", t("settings.openWindowLast")],
-            // Radix rejects two items with the same value where a native select just showed the
-            // first of them, so the tab list stops repeating overview.
-            ...settings.window.tabs
-              .filter((x) => x.visible && x.id !== "overview")
-              .map((x) => [x.id, t(TAB_LABEL[x.id] ?? "tab.overview")] as [string, string]),
-          ],
-          (v) => set("openWindowOn", v),
-        )}
+        {select(openWindowValue, openWindowOptions, (v) => set("openWindowOn", v))}
       </Row>
       <Row label={t("settings.startAtLogin")}>{toggle(settings.startAtLogin, (v) => set("startAtLogin", v))}</Row>
       <Row label={t("settings.showInTaskbar")}>{toggle(settings.showInTaskbar, (v) => set("showInTaskbar", v))}</Row>
@@ -516,7 +523,7 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
           </button>
           <button
             onClick={() => updateTray(settings.tray.filter((r) => r.id !== readout.id))}
-            aria-label={t("action.cancel")}
+            aria-label={t("settings.removeReadout", { name: t(TRAY_METRICS[readout.metric]) })}
           >
             ×
           </button>
@@ -701,7 +708,7 @@ function preview(
         ? `${mark}${Math.round(snapshot.battery.chargePercent)}%`
         : "—";
     case "temperature":
-      return snapshot.temperature.hottest !== null ? `${mark}${Math.round(snapshot.temperature.hottest)}°` : "—";
+      return snapshot.temperature.hottest !== null ? `${mark}${formatTemp(snapshot.temperature.hottest, units)}` : "—";
   }
 }
 

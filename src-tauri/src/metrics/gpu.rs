@@ -24,16 +24,23 @@ use windows::core::Interface;
 
 /// One instance per process per engine; see `parse_instance` for the instance-name shape.
 pub(crate) const ENGINE_COUNTER: &str = r"\GPU Engine(*)\Utilization Percentage";
+/// One instance per physical GPU adapter (`luid_0x..._0x..._phys_0`), reporting system-wide
+/// dedicated VRAM in bytes across AMD, Intel and NVIDIA chips alike.
+pub(crate) const ADAPTER_MEMORY_COUNTER: &str = r"\GPU Adapter Memory(*)\Dedicated Usage";
 
 pub struct EngineProbe {
     query: PdhQuery,
     index: usize,
+    memory_index: Option<usize>,
     adapters: Vec<GpuAdapter>,
     /// Every LUID each adapter is known by, index-aligned with `adapters`. Internal on purpose:
     /// the `GpuAdapter` the UI gets has no use for it.
     luids: Vec<Vec<u64>>,
     /// DXGI's vendor id of each adapter, index-aligned with `adapters`.
     vendors: Vec<u32>,
+    /// Whether the most recent PDH tick supplied dedicated VRAM for each adapter, index-aligned
+    /// with `adapters`. When false, NVML remains a fallback for NVIDIA cards.
+    has_pdh_vram: Vec<bool>,
     /// When each adapter's engines last showed any load, index-aligned with `adapters`.
     last_activity: Vec<Option<Instant>>,
     last_adapter_refresh: Instant,
@@ -209,13 +216,16 @@ impl EngineProbe {
     pub fn new() -> Option<Self> {
         let mut query = PdhQuery::new()?;
         let index = query.add(ENGINE_COUNTER)?;
+        let memory_index = query.add(ADAPTER_MEMORY_COUNTER);
         query.collect();
         let mut probe = Self {
             query,
             index,
+            memory_index,
             adapters: Vec::new(),
             luids: Vec::new(),
             vendors: Vec::new(),
+            has_pdh_vram: Vec::new(),
             last_activity: Vec::new(),
             last_adapter_refresh: Instant::now(),
             last_sensor_read: None,
@@ -238,6 +248,7 @@ impl EngineProbe {
         let old_activity = std::mem::take(&mut self.last_activity);
         self.luids.clear();
         self.vendors.clear();
+        self.has_pdh_vram.clear();
         for item in listed {
             let mut adapter = item.adapter;
             let before = old_adapters.iter().position(|old| old.name == adapter.name);
@@ -248,6 +259,7 @@ impl EngineProbe {
             self.adapters.push(adapter);
             self.luids.push(item.luids);
             self.vendors.push(item.vendor_id);
+            self.has_pdh_vram.push(false);
         }
     }
 
@@ -278,7 +290,7 @@ impl EngineProbe {
         self.last_sensor_read = Some(now);
 
         let devices = crate::nvml::devices();
-        for (adapter, nvidia) in self.adapters.iter_mut().zip(&is_nvidia) {
+        for (at, (adapter, nvidia)) in self.adapters.iter_mut().zip(&is_nvidia).enumerate() {
             if !*nvidia {
                 continue;
             }
@@ -293,7 +305,8 @@ impl EngineProbe {
             let Some(device) = devices.iter().find(|d| d.name.to_lowercase() == name) else {
                 continue;
             };
-            apply_nvml_device(adapter, device);
+            let use_nvml_vram = !self.has_pdh_vram.get(at).copied().unwrap_or(false);
+            apply_nvml_device_with_vram(adapter, device, use_nvml_vram);
         }
     }
 
@@ -313,11 +326,30 @@ impl EngineProbe {
         reading
     }
 
+    fn update_adapter_memory(&mut self) {
+        let Some(memory_index) = self.memory_index else {
+            self.has_pdh_vram.fill(false);
+            return;
+        };
+        let rows = self.query.array(memory_index);
+        let per_adapter = aggregate_adapter_memory(&rows, &self.luids);
+        for (at, used) in per_adapter.into_iter().enumerate() {
+            if let Some(bytes) = used {
+                self.adapters[at].dedicated_used_bytes = Some(bytes);
+                self.has_pdh_vram[at] = true;
+            } else {
+                self.has_pdh_vram[at] = false;
+            }
+        }
+    }
+
     fn read_engines(&mut self) -> (Option<f64>, Vec<GpuProcess>, Availability) {
         if !self.query.collect() {
             self.clear_utilisation();
+            self.has_pdh_vram.fill(false);
             return (None, Vec::new(), Availability::Unavailable);
         }
+        self.update_adapter_memory();
         let rows = self.query.array(self.index);
         if rows.is_empty() {
             // No engine instances came back, which says nothing about how busy the chips are:
@@ -361,6 +393,49 @@ struct EngineInstance {
     engine: String,
 }
 
+/// Extracts the packed adapter LUID from any PDH GPU counter instance name containing
+/// `luid_0x<high>_0x<low>` (or the older 16-digit `luid_0x<whole>` form).
+fn parse_luid(name: &str) -> Option<u64> {
+    let words: Vec<&str> = name.split(['_', ',']).collect();
+    let at = words.iter().position(|word| word.eq_ignore_ascii_case("luid"))?;
+    let rest = &words[at + 1..];
+    let hex = |word: &&str| {
+        word.strip_prefix("0x")
+            .or_else(|| word.strip_prefix("0X"))
+            .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+    };
+    match (rest.first().and_then(hex), rest.get(1).and_then(hex)) {
+        (Some(high), Some(low)) if high <= u32::MAX as u64 && low <= u32::MAX as u64 => {
+            Some((high << 32) | low)
+        }
+        // One 16-digit number: the two halves already side by side.
+        (Some(whole), _) => Some(whole),
+        _ => None,
+    }
+}
+
+/// Aggregates `\GPU Adapter Memory(*)\Dedicated Usage` rows into per-adapter byte counts,
+/// index-aligned with `adapters`. Multiple physical nodes sharing a LUID sum together; an
+/// adapter DXGI duplicated under two LUIDs takes the max rather than double-counting.
+fn aggregate_adapter_memory(rows: &[(String, f64)], adapters: &[Vec<u64>]) -> Vec<Option<u64>> {
+    let mut by_luid: HashMap<u64, u64> = HashMap::new();
+    for (name, value) in rows {
+        if !value.is_finite() || *value < 0.0 {
+            continue;
+        }
+        let Some(luid) = parse_luid(name) else {
+            continue;
+        };
+        let bytes = value.round() as u64;
+        let entry = by_luid.entry(luid).or_insert(0);
+        *entry = entry.saturating_add(bytes);
+    }
+    adapters
+        .iter()
+        .map(|luids| luids.iter().filter_map(|luid| by_luid.get(luid).copied()).max())
+        .collect()
+}
+
 /// Instance names look like `pid_1234_luid_0x00000000_0x0000AB12_phys_0_eng_3_engtype_3D`.
 /// Everything before the engine type is a number, so the name is read as words separated by
 /// `_` (and `,`, which an older note of the format used).
@@ -374,21 +449,7 @@ fn parse_instance(name: &str) -> EngineInstance {
     };
     let number = |key: &str| -> Option<u32> { after(key)?.first()?.parse().ok() };
 
-    let luid = after("luid").and_then(|rest| {
-        let hex = |word: &&str| {
-            word.strip_prefix("0x")
-                .or_else(|| word.strip_prefix("0X"))
-                .and_then(|digits| u64::from_str_radix(digits, 16).ok())
-        };
-        match (rest.first().and_then(hex), rest.get(1).and_then(hex)) {
-            (Some(high), Some(low)) if high <= u32::MAX as u64 && low <= u32::MAX as u64 => {
-                Some((high << 32) | low)
-            }
-            // One 16-digit number: the two halves already side by side.
-            (Some(whole), _) => Some(whole),
-            _ => None,
-        }
-    });
+    let luid = parse_luid(name);
     let engine = match (number("phys"), number("eng")) {
         (Some(phys), Some(eng)) => format!("{phys}.{eng}"),
         _ => name.to_string(),
@@ -476,14 +537,23 @@ impl EngineLoads {
     }
 }
 
+#[cfg(test)]
 fn apply_nvml_device(adapter: &mut GpuAdapter, device: &crate::nvml::NvmlDevice) {
+    apply_nvml_device_with_vram(adapter, device, true);
+}
+
+fn apply_nvml_device_with_vram(
+    adapter: &mut GpuAdapter,
+    device: &crate::nvml::NvmlDevice,
+    use_vram: bool,
+) {
     adapter.temperature_c = device.temperature_c.map(|v| v as f64);
     adapter.fan_percent = device.fan_percent.map(|v| v as f64);
     adapter.power_watts = device.power_watts.map(|v| v as f64);
-    // NVML reports real-time adapter VRAM; overwrite on every reading rather than freezing
-    // after the first non-zero value.
-    if let Some(used) = device.memory_used_bytes {
-        adapter.dedicated_used_bytes = Some(used);
+    if use_vram {
+        if let Some(used) = device.memory_used_bytes {
+            adapter.dedicated_used_bytes = Some(used);
+        }
     }
 }
 
@@ -884,5 +954,29 @@ mod tests {
         assert_eq!(adapter.dedicated_used_bytes, Some(7_500_000_000));
         assert_eq!(adapter.temperature_c, Some(68.0));
         assert_eq!(adapter.fan_percent, Some(55.0));
+    }
+
+    #[test]
+    fn gpu_adapter_memory_instances_parse_and_aggregate_per_adapter() {
+        assert_eq!(parse_luid("luid_0x00000000_0x0000AB12_phys_0"), Some(DGPU));
+        assert_eq!(parse_luid("luid_0x00000001_0x00000002_phys_1"), Some(0x1_0000_0002));
+        assert_eq!(parse_luid("unrecognized_instance"), None);
+
+        let rows = vec![
+            ("luid_0x00000000_0x00001111_phys_0".to_string(), 128_000_000.0),
+            ("luid_0x00000000_0x0000AB12_phys_0".to_string(), 2_000_000_000.0),
+            ("luid_0x00000000_0x0000AB12_phys_1".to_string(), 500_000_000.0),
+            ("luid_0x00000000_0x00009999_phys_0".to_string(), 999_000_000.0),
+            ("luid_0x00000000_0x00001111_phys_bad".to_string(), -50.0),
+        ];
+        let vram = aggregate_adapter_memory(&rows, &[vec![IGPU], vec![DGPU], vec![0xDEAD]]);
+        assert_eq!(vram, vec![Some(128_000_000), Some(2_500_000_000), None]);
+
+        // Duplicate LUIDs for one chip take max rather than double-counting.
+        let dup_rows = vec![
+            ("luid_0x00000000_0x00001111_phys_0".to_string(), 0.0),
+            ("luid_0x00000000_0x00002222_phys_0".to_string(), 4_000_000_000.0),
+        ];
+        assert_eq!(aggregate_adapter_memory(&dup_rows, &[vec![0x1111, 0x2222]]), vec![Some(4_000_000_000)]);
     }
 }
