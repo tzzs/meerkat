@@ -194,9 +194,13 @@
 }
 .metric-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
-  gap: var(--sp-2);
+  column-gap: var(--sp-2);
+  row-gap: var(--sp-1);
+}
+.metric-top .metric-value {
+  margin-inline-start: auto;
 }
 .metric-label {
   font-size: 11px;

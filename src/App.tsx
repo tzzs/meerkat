@@ -220,6 +220,8 @@ export default function App() {
         <span className="spacer" data-tauri-drag-region />
         <input
           className="find"
+          aria-label={t("action.search")}
+          aria-keyshortcuts="Control+F Meta+F"
           placeholder={`${t("action.search")} (Ctrl+F)`}
           value={search}
           onChange={(e) => {
