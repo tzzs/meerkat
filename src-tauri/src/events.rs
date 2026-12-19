@@ -58,9 +58,17 @@ const SOURCES: &[(&str, &str, &[u32])] = &[
     ("System", "Service Control Manager", &[7031, 7034]),
 ];
 
+#[cfg(test)]
 fn query_xml(range_ms: u64) -> String {
+    query_xml_for(range_ms, None)
+}
+
+fn query_xml_for(range_ms: u64, channel_filter: Option<&str>) -> String {
     let mut selects = String::new();
     for (channel, provider, ids) in SOURCES {
+        if channel_filter.is_some_and(|wanted| *channel != wanted) {
+            continue;
+        }
         let ids = ids.iter().map(|id| format!("EventID={id}")).collect::<Vec<_>>().join(" or ");
         selects.push_str(&format!(
             "<Select Path=\"{channel}\">*[System[Provider[@Name='{provider}'] and ({ids}) and TimeCreated[timediff(@SystemTime) &lt;= {range_ms}]]]</Select>"
@@ -69,17 +77,21 @@ fn query_xml(range_ms: u64) -> String {
     format!("<QueryList><Query Id=\"0\">{selects}</Query></QueryList>")
 }
 
-/// Every event of interest in the last `range_ms`, newest first. Empty if the log service
-/// refuses, which on a normal machine it does not.
-pub fn recent(range_ms: u64, limit: usize) -> Vec<SystemEvent> {
-    let query: Vec<u16> = query_xml(range_ms).encode_utf16().chain(std::iter::once(0)).collect();
+fn query_channel(range_ms: u64, channel: &str, limit: usize) -> Vec<SystemEvent> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let query: Vec<u16> = query_xml_for(range_ms, Some(channel))
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let flags = EvtQueryChannelPath.0 | EvtQueryReverseDirection.0;
     let Ok(results) = (unsafe { EvtQuery(None, PCWSTR::null(), PCWSTR(query.as_ptr()), flags) }) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     let mut handles = [0isize; 64];
-    'batches: loop {
+    loop {
         let mut returned = 0u32;
         if unsafe { EvtNext(results, &mut handles, 2_000, 0, &mut returned) }.is_err() || returned == 0 {
             break;
@@ -92,14 +104,31 @@ pub fn recent(range_ms: u64, limit: usize) -> Vec<SystemEvent> {
             let _ = unsafe { EvtClose(event) };
         }
         if out.len() >= limit {
-            break 'batches;
+            break;
         }
     }
     let _ = unsafe { EvtClose(results) };
-    // The query spans two channels, each in its own reverse order; one timeline needs one order.
-    out.sort_by(|a, b| b.at_ms.cmp(&a.at_ms));
     out.truncate(limit);
     out
+}
+
+fn merge_events(mut application: Vec<SystemEvent>, system: Vec<SystemEvent>, limit: usize) -> Vec<SystemEvent> {
+    application.extend(system);
+    application.sort_by(|a, b| b.at_ms.cmp(&a.at_ms));
+    application.truncate(limit);
+    application
+}
+
+/// Every event of interest in the last `range_ms`, newest first. Queries `Application` and
+/// `System` channels separately (each up to `limit`) before merging so a busy `Application` log
+/// cannot crowd out `System` BSOD/power/driver/update events.
+pub fn recent(range_ms: u64, limit: usize) -> Vec<SystemEvent> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let app_events = query_channel(range_ms, "Application", limit);
+    let sys_events = query_channel(range_ms, "System", limit);
+    merge_events(app_events, sys_events, limit)
 }
 
 fn render(event: EVT_HANDLE) -> Option<String> {
@@ -298,5 +327,31 @@ mod tests {
         let events = recent(90 * 86_400_000, 500);
         assert!(events.iter().any(|e| e.kind == SystemEventKind::Boot), "this machine has booted within 90 days");
         assert!(events.windows(2).all(|w| w[0].at_ms >= w[1].at_ms), "newest first");
+    }
+
+    #[test]
+    fn channels_are_queried_separately_and_merged_newest_first() {
+        let app_xml = query_xml_for(1000, Some("Application"));
+        let sys_xml = query_xml_for(1000, Some("System"));
+        assert!(app_xml.contains("Path=\"Application\""));
+        assert!(!app_xml.contains("Path=\"System\""));
+        assert!(sys_xml.contains("Path=\"System\""));
+        assert!(!sys_xml.contains("Path=\"Application\""));
+        assert_eq!(
+            app_xml.matches("<Select").count() + sys_xml.matches("<Select").count(),
+            SOURCES.len()
+        );
+
+        let app_events = vec![
+            SystemEvent { at_ms: 300, kind: SystemEventKind::AppCrash, subject: "a".into(), detail: String::new() },
+            SystemEvent { at_ms: 100, kind: SystemEventKind::AppCrash, subject: "b".into(), detail: String::new() },
+        ];
+        let sys_events = vec![
+            SystemEvent { at_ms: 400, kind: SystemEventKind::BlueScreen, subject: String::new(), detail: "0x9F".into() },
+            SystemEvent { at_ms: 200, kind: SystemEventKind::Boot, subject: String::new(), detail: String::new() },
+        ];
+        let merged = merge_events(app_events, sys_events, 3);
+        assert_eq!(merged.iter().map(|e| e.at_ms).collect::<Vec<_>>(), vec![400, 300, 200]);
+        assert_eq!(merged[0].kind, SystemEventKind::BlueScreen);
     }
 }

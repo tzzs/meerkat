@@ -92,8 +92,8 @@ export function processName(app: Pick<AppInfo, "exePath" | "name">): string {
  * Whether Meerkat offers to close it. Windows' own processes are not something to end from a
  * monitor, and the unreadable row is a count, not an application.
  */
-export function canQuit(app: Pick<AppInfo, "key" | "kind">): boolean {
-  return app.key !== UNREADABLE_GROUP && app.kind !== "system";
+export function canQuit(app: Pick<AppInfo, "key" | "kind"> & Partial<Pick<AppInfo, "canQuit">>): boolean {
+  return app.key !== UNREADABLE_GROUP && app.kind !== "system" && app.canQuit !== false;
 }
 
 /** The titles worth showing on hover: windows a person can actually see, once each. */
@@ -110,7 +110,8 @@ export function visibleWindowTitles(app: Pick<AppInfo, "windows">): string[] {
  * themselves could never find two rows equal.
  */
 export function rowSignature(
-  app: Pick<AppInfo, "key" | "name" | "kind" | "exePath" | "processCount" | "listeningPorts" | "windows">,
+  app: Pick<AppInfo, "key" | "name" | "kind" | "exePath" | "processCount" | "listeningPorts" | "windows"> &
+    Partial<Pick<AppInfo, "control" | "services" | "canQuit">>,
 ): string {
   return [
     app.key,
@@ -120,6 +121,10 @@ export function rowSignature(
     app.processCount,
     app.listeningPorts.join(","),
     visibleWindowTitles(app).join("\u0000"),
+    app.control?.paused ? "1" : "0",
+    app.control?.efficiency ? "1" : "0",
+    (app.services ?? []).join(","),
+    app.canQuit === false ? "0" : "1",
   ].join("\u0001");
 }
 

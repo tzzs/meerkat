@@ -17,8 +17,9 @@ describe("iconTierFor", () => {
   it("picks the smallest tier that covers the 22px slot at the device scale", () => {
     expect(iconTierFor(1)).toBe(24);
     expect(iconTierFor(1.25)).toBe(32);
-    expect(iconTierFor(1.5)).toBe(32);
-    expect(iconTierFor(2)).toBe(32);
+    expect(iconTierFor(1.5)).toBe(48);
+    expect(iconTierFor(2)).toBe(48);
+    expect(iconTierFor(3)).toBe(48);
     expect(iconTierFor(0.5)).toBe(16);
   });
 

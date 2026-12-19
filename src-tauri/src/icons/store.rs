@@ -8,8 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::key::IconKey;
 use super::{IconPng, IconStatus};
 
-/// The cap bounds distinct executables, not bytes.
+/// The cap bounds distinct executables in memory, not bytes.
 const CACHE_CAP: usize = 256;
+/// Maximum number of cached PNG files kept on disk under `<data_dir>/app-icons`.
+const DISK_CACHE_CAP: usize = 512;
+/// How often `write()` triggers a periodic disk prune.
+const PRUNE_EVERY_WRITES: u64 = 64;
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -17,14 +21,19 @@ const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 /// reuse only.
 pub(super) struct PngStore {
     root: Option<PathBuf>,
+    writes: AtomicU64,
 }
 
 impl PngStore {
     pub(super) fn open(data_dir: &Path) -> Self {
         let root = data_dir.join("app-icons");
         let usable = std::fs::create_dir_all(&root).is_ok();
+        if usable {
+            prune_disk_cache(&root, DISK_CACHE_CAP);
+        }
         Self {
             root: usable.then_some(root),
+            writes: AtomicU64::new(0),
         }
     }
 
@@ -47,9 +56,10 @@ impl PngStore {
     /// an `Ok`.
     pub(super) fn write(&self, key: &IconKey, png: &IconPng) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let Some(path) = self.path(key) else {
+        let Some(root) = self.root.as_ref() else {
             return;
         };
+        let path = root.join(key.file_name());
         let temp = path.with_file_name(format!(
             ".{}-{}.png.tmp",
             std::process::id(),
@@ -61,7 +71,42 @@ impl PngStore {
         }
         if std::fs::rename(&temp, &path).is_err() {
             let _ = std::fs::remove_file(&temp);
+            return;
         }
+        let count = self.writes.fetch_add(1, Ordering::Relaxed) + 1;
+        if count % PRUNE_EVERY_WRITES == 0 {
+            prune_disk_cache(root, DISK_CACHE_CAP);
+        }
+    }
+}
+
+/// Removes the oldest `.png` files by modification time whenever the cache exceeds `cap`.
+fn prune_disk_cache(root: &Path, cap: usize) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("png") {
+                return None;
+            }
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            Some((modified, path))
+        })
+        .collect();
+    if files.len() <= cap {
+        return;
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let excess = files.len() - cap;
+    for (_, path) in files.into_iter().take(excess) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -242,5 +287,35 @@ mod tests {
         let mut memo = Memo::new();
         memo.remember(&key, &IconStatus::Ok(tiny_png()), false);
         assert!(matches!(memo.get(&key, true), Some(IconStatus::Ok(_))));
+    }
+
+    #[test]
+    fn disk_cache_pruning_keeps_the_newest_files_up_to_cap() {
+        let dir = scratch("prune");
+        let cache = dir.join("app-icons");
+        std::fs::create_dir_all(&cache).unwrap();
+        let base = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+        for i in 0..6u64 {
+            let path = cache.join(format!("{i:016x}.png"));
+            std::fs::write(&path, tiny_png().bytes()).unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(base + std::time::Duration::from_secs(i * 10)).unwrap();
+        }
+        prune_disk_cache(&cache, 3);
+        let mut remaining: Vec<String> = std::fs::read_dir(&cache)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        remaining.sort();
+        assert_eq!(
+            remaining,
+            vec![
+                "0000000000000003.png",
+                "0000000000000004.png",
+                "0000000000000005.png",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -19,6 +19,7 @@ import {
   type PerfMetric,
 } from "../lib/perf";
 import { appLabel } from "../lib/apps";
+import { visibleSections } from "../lib/sections";
 import { useStore } from "../lib/store";
 import type { AppInfo, PerfReport, PerfSample, PerfSession, PerfSessionSummary, PerfStatus, PerfTargetMode, PerfVerdict } from "../lib/types";
 import type { Translate } from "../i18n";
@@ -38,7 +39,6 @@ const VERDICT_TONE: Record<PerfVerdict, string> = {
 
 const SESSION_LIMIT = 30;
 
-const SECTIONS = ["setup", "live", "history"];
 const MAX_LIVE_SAMPLES = 120;
 
 const EMPTY_STATUS: PerfStatus = {
@@ -339,7 +339,8 @@ function ResultSheet({
 }
 
 export function PerfTab() {
-  const { snapshot, units, t, pushToast } = useStore();
+  const { snapshot, settings, units, t, pushToast } = useStore();
+  const order = visibleSections(settings, "perf");
   const [mode, setMode] = useState<PerfTargetMode>("foreground");
   const [appKey, setAppKey] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -513,7 +514,7 @@ export function PerfTab() {
   return (
     <div className="stack">
       <Sections
-        order={SECTIONS}
+        order={order}
         parts={{
           setup: (
             <Card title={t("perf.setup.title")}>

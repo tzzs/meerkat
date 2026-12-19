@@ -1,14 +1,15 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatBytes, formatDuration } from "./lib/format";
-import { ipc, listenNavigate } from "./lib/ipc";
+import { ipc, listenEvent, listenNavigate } from "./lib/ipc";
 import { isTabId, openingTab, readLastTab, shortcutHint, tabForShortcut, writeLastTab } from "./lib/navigation";
+import { perfTargetLabel } from "./lib/perf";
 import { subscribe } from "./lib/subscribe";
 import { TAB_LABEL } from "./i18n";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { useStore } from "./lib/store";
-import { powerTabMode, type TabId } from "./lib/types";
+import { powerTabMode, type PerfStatus, type TabId } from "./lib/types";
 import { BatteryTab, CpuTab, DiskTab, GpuTab, MemoryTab, NetworkTab, OverviewTab } from "./components/tabs";
 import { QuitDialog, Toaster } from "./components/ui";
 import { SettingsPages } from "./components/settings";
@@ -35,13 +36,25 @@ const TAB_TONE: Record<string, string> = {
   tools: "var(--accent)",
 };
 
+const APP_TABLE_TABS = new Set<string>(["overview", "cpu", "memory", "disk", "network", "gpu"]);
+
+function resolveSearchTab(currentTab: string, visibleIds: readonly string[], onOverlay: boolean): TabId {
+  if (!onOverlay && APP_TABLE_TABS.has(currentTab) && visibleIds.includes(currentTab)) {
+    return currentTab as TabId;
+  }
+  if (visibleIds.includes("memory")) return "memory";
+  if (visibleIds.includes("overview")) return "overview";
+  const first = visibleIds.find((id) => APP_TABLE_TABS.has(id));
+  return (first ?? "memory") as TabId;
+}
+
 /** `?tab=` lets a probe open the window on a given tab; it outranks the setting. */
 function tabFromUrl(): string | null {
   return new URLSearchParams(window.location.search).get("tab");
 }
 
 export default function App() {
-  const { snapshot, settings, settingsLoaded, t, units, connected, pendingQuit, openDetail, requestQuit } =
+  const { snapshot, settings, settingsLoaded, t, units, connected, pendingQuit, openDetail, requestQuit, pushToast } =
     useStore();
   const [tab, setTab] = useState(() => tabFromUrl() || "overview");
   // Read during the first render, before the effect below can record the tab the window
@@ -55,6 +68,49 @@ export default function App() {
   const [page, setPage] = useState<null | "general" | "layout" | "about">(null);
   const [toolPage, setToolPage] = useState<null | "startup">(null);
   const [maximized, setMaximized] = useState(false);
+  const [perfStatus, setPerfStatus] = useState<PerfStatus | null>(null);
+  const wasPerfActive = useRef<boolean | null>(null);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  // Global perf-status listener so Ctrl+Alt+P shows a live recording badge from any tab
+  // and notifies when a session finishes while away from the Performance tab.
+  useEffect(() => {
+    let alive = true;
+    void ipc.perfStatus().then((initial) => {
+      if (!alive) return;
+      wasPerfActive.current = initial.active;
+      setPerfStatus(initial);
+    });
+    const stop = subscribe(() =>
+      listenEvent<PerfStatus>("perf-status", (next) => {
+        if (!alive) return;
+        const previous = wasPerfActive.current;
+        wasPerfActive.current = next.active;
+        setPerfStatus(next);
+        if (!next.active && previous === true && (tabRef.current !== "perf" || pageRef.current !== null)) {
+          pushToast({
+            tone: "ok",
+            text: t("perf.saved"),
+            action: {
+              label: t("perf.report.open"),
+              run: () => {
+                setPage(null);
+                setToolPage(null);
+                setTab("perf");
+              },
+            },
+          });
+        }
+      }),
+    );
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [pushToast, t]);
 
   // The window has no frame, so its own buttons have to show the real state.
   useEffect(() => {
@@ -129,9 +185,10 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
+        const target = resolveSearchTab(tabRef.current, shownIds, page !== null || toolPage !== null);
         setPage(null);
         setToolPage(null);
-        setTab("memory");
+        setTab(target);
         window.setTimeout(() => document.querySelector<HTMLInputElement>(".titlebar .find")?.focus(), 30);
       }
       if (event.key === "Escape") {
@@ -186,6 +243,13 @@ export default function App() {
       .join("  ·  ");
   }, [snapshot, units, uptime, t]);
 
+  const perfTarget = perfStatus?.active
+    ? perfTargetLabel(
+        { mode: perfStatus.mode, name: perfStatus.targetName },
+        t(perfStatus.mode === "app" ? "perf.mode.app" : "perf.mode.foreground"),
+      )
+    : null;
+
   return (
     <Tabs
       className="shell"
@@ -218,6 +282,23 @@ export default function App() {
           {summary}
         </span>
         <span className="spacer" data-tauri-drag-region />
+        {perfTarget && (
+          <Hint label={t("perf.recordingBadge", { target: perfTarget })}>
+            <button
+              type="button"
+              className="perf-pill"
+              aria-label={t("perf.recordingBadge", { target: perfTarget })}
+              onClick={() => {
+                setPage(null);
+                setToolPage(null);
+                setTab("perf");
+              }}
+            >
+              <span className="perf-pill-dot" aria-hidden="true" />
+              <span className="perf-pill-label">{t("perf.state.live")}</span>
+            </button>
+          </Hint>
+        )}
         <input
           className="find"
           aria-label={t("action.search")}
@@ -227,9 +308,10 @@ export default function App() {
           onChange={(e) => {
             setSearch(e.target.value);
             if (e.target.value) {
+              const target = resolveSearchTab(tabRef.current, shownIds, page !== null || toolPage !== null);
               setPage(null);
               setToolPage(null);
-              setTab("memory");
+              setTab(target);
             }
           }}
         />
@@ -321,25 +403,25 @@ export default function App() {
         ) : (
           <>
             <TabsContent value="overview">
-              <OverviewTab onOpenTab={(next) => setTab(next as TabId)} />
+              <OverviewTab onOpenTab={(next) => setTab(next as TabId)} search={search} />
             </TabsContent>
             <TabsContent value="history">
               <HistoryTab />
             </TabsContent>
             <TabsContent value="cpu">
-              <CpuTab />
+              <CpuTab search={search} />
             </TabsContent>
             <TabsContent value="memory">
               <MemoryTab search={search} />
             </TabsContent>
             <TabsContent value="disk">
-              <DiskTab />
+              <DiskTab search={search} />
             </TabsContent>
             <TabsContent value="network">
-              <NetworkTab />
+              <NetworkTab search={search} />
             </TabsContent>
             <TabsContent value="gpu">
-              <GpuTab />
+              <GpuTab search={search} />
             </TabsContent>
             <TabsContent value="battery">
               <BatteryTab />

@@ -388,6 +388,7 @@ mod tests {
         assert_eq!(ask.hwnd, None);
         assert_eq!(ask.edge.get(), 32);
         assert_eq!(IconAsk::new(PathBuf::from("x"), None, None, 1).edge.get(), 8);
+        assert_eq!(IconAsk::new(PathBuf::from("x"), None, None, 48).edge.get(), 48);
         assert_eq!(IconAsk::new(PathBuf::from("x"), None, None, 999).edge.get(), 256);
         assert_eq!(
             IconAsk::new(PathBuf::from("x"), Some(7), Some(9), 24).edge.get(),

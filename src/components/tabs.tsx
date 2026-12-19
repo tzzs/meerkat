@@ -386,7 +386,7 @@ function useRunaways(): { runaways: RunawayVerdict[]; dismiss: (id: string) => v
   return { runaways: list, dismiss };
 }
 
-export function OverviewTab({ onOpenTab }: { onOpenTab: (tab: string) => void }) {
+export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) => void; search?: string }) {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "overview");
   const [range, setRange] = useTabState("overview", "range", 3600);
@@ -516,6 +516,7 @@ export function OverviewTab({ onOpenTab }: { onOpenTab: (tab: string) => void })
                 units={units}
                 t={t}
                 cap={9}
+                seedQuery={search}
               />
             </Card>
           ),
@@ -570,7 +571,7 @@ function historyFor(snapshot: NonNullable<ReturnType<typeof useStore>["snapshot"
 /** The tab before the first sample passes this list; a fresh `[]` per render would re-fire the average. */
 const NO_APPS: readonly AppInfo[] = [];
 
-export function CpuTab() {
+export function CpuTab({ search }: { search?: string }) {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "cpu");
   const [range, setRange] = useTabState("cpu", "range", 3600);
@@ -640,7 +641,7 @@ export function CpuTab() {
           ),
           apps: (
             <Card title={t("overview.topApps")}>
-              <AppTable apps={apps} metric={metric} onMetricChange={setMetric} units={units} t={t} />
+              <AppTable apps={apps} metric={metric} onMetricChange={setMetric} units={units} t={t} seedQuery={search} />
             </Card>
           ),
         }}
@@ -860,7 +861,7 @@ function TopWritersToday() {
   );
 }
 
-export function DiskTab() {
+export function DiskTab({ search }: { search?: string }) {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "disk");
   const [range, setRange] = useTabState("disk", "range", 3600);
@@ -930,7 +931,7 @@ export function DiskTab() {
           ),
           apps: (
             <Card title={t("overview.topApps")}>
-              <AppTable apps={apps} metric={metric} onMetricChange={setMetric} units={units} t={t} />
+              <AppTable apps={apps} metric={metric} onMetricChange={setMetric} units={units} t={t} seedQuery={search} />
             </Card>
           ),
         }}
@@ -939,7 +940,7 @@ export function DiskTab() {
   );
 }
 
-export function NetworkTab() {
+export function NetworkTab({ search }: { search?: string }) {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "network");
   const [range, setRange] = useTabState("network", "range", 3600);
@@ -1036,7 +1037,7 @@ export function NetworkTab() {
           ports: <PortsCard />,
           connections: (
             <Card title={t("overview.topApps")} right={<p className="hint faint">{t("network.perAppHelp")}</p>}>
-              <AppTable apps={apps} metric={metric} onMetricChange={setMetric} units={units} t={t} />
+              <AppTable apps={apps} metric={metric} onMetricChange={setMetric} units={units} t={t} seedQuery={search} />
             </Card>
           ),
         }}
@@ -1137,7 +1138,7 @@ function PortsCard() {
  * The rest answers the two questions those raise: which chip did that (a machine with more
  * than one), and who is doing it.
  */
-export function GpuTab() {
+export function GpuTab({ search }: { search?: string }) {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "gpu");
   const [range, setRange] = useTabState("gpu", "range", 3600);
@@ -1185,7 +1186,7 @@ export function GpuTab() {
         order={order}
         parts={{
           adapters: <GpuAdapterTable adapters={g.adapters} />,
-          apps: <GpuAppsCard rows={rows} />,
+          apps: <GpuAppsCard rows={rows} search={search} />,
           history: <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "gpu", tone: TONE.gpu }]} />,
         }}
       />
@@ -1365,13 +1366,17 @@ function GpuAdapterTable({ adapters }: { adapters: GpuAdapter[] }) {
 }
 
 /** Who is using the GPU, by application. A row opens the app the way every other list does. */
-function GpuAppsCard({ rows }: { rows: GpuAppRow[] }) {
+function GpuAppsCard({ rows, search }: { rows: GpuAppRow[]; search?: string }) {
   const { units, openDetail, t } = useStore();
-  const peak = Math.max(1, ...rows.map((row) => row.percent));
+  const needle = search?.trim().toLowerCase() ?? "";
+  const visibleRows = needle
+    ? rows.filter((row) => row.name.toLowerCase().includes(needle) || row.exePath.toLowerCase().includes(needle))
+    : rows;
+  const peak = Math.max(1, ...visibleRows.map((row) => row.percent));
   return (
     <Card title={t("overview.topApps")}>
       <div className="rows">
-        {rows.slice(0, 12).map((row) => {
+        {visibleRows.slice(0, 12).map((row) => {
           const open = () => {
             if (row.app) openDetail(row.app.key);
           };
@@ -1403,7 +1408,7 @@ function GpuAppsCard({ rows }: { rows: GpuAppRow[] }) {
             </div>
           );
         })}
-        {rows.length === 0 && <p className="empty">{t("state.noData")}</p>}
+        {visibleRows.length === 0 && <p className="empty">{t("state.noData")}</p>}
       </div>
     </Card>
   );
@@ -1548,59 +1553,97 @@ function VolumeList() {
   );
 }
 
+interface StorageMapEntry {
+  result: StorageMap | null;
+  scanning: boolean;
+  failed: boolean;
+  progress: StorageMapProgress | null;
+}
+
+const EMPTY_STORAGE_MAP: StorageMapEntry = {
+  result: null,
+  scanning: false,
+  failed: false,
+  progress: null,
+};
+
+/**
+ * Per-volume storage map state kept at module level so switching away from Disk and coming back
+ * never drops a finished map or an in-flight scan.
+ */
+const storageMapMemory = new Map<string, StorageMapEntry>();
+const storageMapSubscribers = new Set<() => void>();
+
+function readStorageMap(volumeId: string): StorageMapEntry {
+  return storageMapMemory.get(volumeId) ?? EMPTY_STORAGE_MAP;
+}
+
+function updateStorageMap(volumeId: string, patch: Partial<StorageMapEntry>) {
+  const prev = readStorageMap(volumeId);
+  storageMapMemory.set(volumeId, { ...prev, ...patch });
+  for (const listener of storageMapSubscribers) listener();
+}
+
 /**
  * A treemap of what is taking the space on one volume, laid out by `squarify` and drawn as plain
- * absolutely-positioned divs. The walk is the expensive part and is only started by the button;
+ * absolutely-positioned boxes. The walk is the expensive part and is only started by the button;
  * the boxes themselves never move on their own, so nothing here runs on the sampler's tick.
  */
 function StorageMapCard() {
-  const { snapshot, units, t } = useStore();
+  const { snapshot, units, t, pushToast } = useStore();
   const volumes = snapshot?.disk.volumes ?? [];
   const [volumeId, setVolumeId] = useTabState<string>("disk", "storageMapVolume", volumes[0]?.id ?? "");
-  const [result, setResult] = useState<StorageMap | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [progress, setProgress] = useState<StorageMapProgress | null>(null);
 
   // A drive can be unplugged between visits; fall back to the first volume that is still there.
   const activeId = volumes.some((v) => v.id === volumeId) ? volumeId : volumes[0]?.id ?? "";
 
+  const [, setTick] = useState(0);
   useEffect(() => {
-    // Progress arrives by event; only a walk of the volume being mapped counts. `subscribe`
-    // because `listen` resolves its unlisten after a round trip, which outlives the effect.
+    const listener = () => setTick((n) => n + 1);
+    storageMapSubscribers.add(listener);
+    return () => {
+      storageMapSubscribers.delete(listener);
+    };
+  }, []);
+
+  const entry = readStorageMap(activeId);
+  const { result, scanning, failed, progress } = entry;
+
+  useEffect(() => {
+    // Progress arrives by event; re-subscribing on remount keeps an in-flight scan live.
     return subscribe(() =>
       listenEvent<StorageMapProgress>("storage-map-progress", (event) => {
-        setProgress((current) => (event.volumeId === activeId ? event : current));
+        const current = readStorageMap(event.volumeId);
+        if (current.scanning) updateStorageMap(event.volumeId, { progress: event });
       }),
     );
-  }, [activeId]);
-
-  // A different volume is a different answer, not the old one shown under a new label.
-  useEffect(() => {
-    setResult(null);
-    setFailed(false);
-    setProgress(null);
-    setScanning(false);
-  }, [activeId]);
+  }, []);
 
   const rects = useMemo(() => (result ? squarify(result.boxes.map((box) => box.bytes)) : []), [result]);
 
   if (volumes.length === 0) return <p className="empty">{t("storageMap.empty")}</p>;
 
   const scan = () => {
-    setScanning(true);
-    setFailed(false);
-    setResult(null);
-    setProgress(null);
-    void ipc.storageMapScan(activeId).then((outcome) => {
-      setScanning(false);
-      if (outcome.ok && outcome.value) setResult(outcome.value);
-      else setFailed(true);
+    const targetVolume = activeId;
+    updateStorageMap(targetVolume, { scanning: true, failed: false, result: null, progress: null });
+    void ipc.storageMapScan(targetVolume).then((outcome) => {
+      if (outcome.ok && outcome.value) {
+        updateStorageMap(targetVolume, { scanning: false, failed: false, result: outcome.value });
+      } else {
+        updateStorageMap(targetVolume, { scanning: false, failed: true });
+      }
     });
   };
 
   const cancel = () => {
     void ipc.storageMapCancel();
+  };
+
+  const openBox = (path: string) => {
+    if (!path) return;
+    void ipc.revealInExplorer(path).then((error) => {
+      if (error) pushToast({ tone: "danger", text: t("detail.revealFailed", { reason: error }) });
+    });
   };
 
   return (
@@ -1663,22 +1706,39 @@ function StorageMapCard() {
                   ? t("storageMap.other")
                   : box.name || box.path || t("storageMap.rest");
               const kind = box.free ? "free" : box.unknown ? "unknown" : box.name || box.path ? "named" : "rest";
+              const canOpen = Boolean(box.path) && !box.free && !box.unknown;
+              const sizeText = formatBytes(box.bytes, units);
+              const ariaLabel = canOpen ? `${label}, ${sizeText} — ${t("detail.reveal")}` : `${label}, ${sizeText}`;
               return (
                 <div
                   key={`${i}:${box.path}:${kind}`}
-                  className={`map-box ${kind}`}
+                  className={`map-box ${kind}${canOpen ? " clickable" : ""}`}
+                  role={canOpen ? "button" : undefined}
+                  tabIndex={0}
+                  aria-label={ariaLabel}
                   style={{
                     left: `${rect.x * 100}%`,
                     top: `${rect.y * 100}%`,
                     width: `${rect.w * 100}%`,
                     height: `${rect.h * 100}%`,
                   }}
-                  title={`${label} · ${formatBytes(box.bytes, units)}`}
+                  title={`${label} · ${sizeText}`}
+                  onClick={canOpen ? () => openBox(box.path) : undefined}
+                  onKeyDown={
+                    canOpen
+                      ? (event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            openBox(box.path);
+                          }
+                        }
+                      : undefined
+                  }
                 >
                   {rect.w > 0.14 && rect.h > 0.14 && (
                     <>
                       <span className="map-box-name">{label}</span>
-                      <span className="map-box-size num">{formatBytes(box.bytes, units)}</span>
+                      <span className="map-box-size num">{sizeText}</span>
                     </>
                   )}
                 </div>

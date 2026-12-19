@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppMenu, isMenuKey, menuTarget, type AppMenuTarget } from "../components/AppMenu";
-import { appHint, appLabel, canQuit, forLists, holdOrder, orderApps } from "../lib/apps";
+import { appHint, appLabel, canQuit, forLists, holdOrder, orderApps, type AppMetric } from "../lib/apps";
+import { gpuApps } from "../lib/gpu";
 import { usePins } from "../lib/pins";
 import { cleanChipName, cpuDisplay, formatBytes, formatPercent, formatRateShort, formatTemp } from "../lib/format";
 import { ipc, listenEvent } from "../lib/ipc";
@@ -151,25 +152,37 @@ export function PanelApp() {
   const [held, setHeld] = useState<string[] | null>(null);
   const [menu, setMenu] = useState<AppMenuTarget | null>(null);
   const pointerInside = useRef(false);
-  const ordered = useMemo(
-    () => orderApps(forLists(snapshot?.apps ?? [], settings.showSystemAppsInLists), pins, "memory"),
-    [snapshot, settings.showSystemAppsInLists, pins],
+  const listApps = useMemo(
+    () => forLists(snapshot?.apps ?? [], settings.showSystemAppsInLists),
+    [snapshot, settings.showSystemAppsInLists],
   );
+  const appMetric: AppMetric =
+    tab === "cpu" ? "cpu" : tab === "disk" ? "disk" : tab === "network" ? "connections" : "memory";
+  const ordered = useMemo(() => orderApps(listApps, pins, appMetric), [listApps, pins, appMetric]);
   const latest = useRef(ordered);
   latest.current = ordered;
   const apps = useMemo(() => {
-    const max = holdOrder(ordered, held).slice(0, 6);
+    const heldRows = holdOrder(ordered, held);
+    if (tab !== "top") return heldRows.slice(0, 4);
+    const max = heldRows.slice(0, 6);
     return max.slice(0, fitRows(fit.room, fit.rowHeight, max.length, MIN_APP_ROWS));
-  }, [ordered, held, fit]);
+  }, [ordered, held, fit, tab]);
+  const topGpuApps = useMemo(
+    () =>
+      tab === "gpu" && snapshot
+        ? gpuApps(snapshot.gpu.perProcess, listApps, (pid) => t("label.pidName", { pid })).slice(0, 4)
+        : [],
+    [tab, snapshot, listApps, t],
+  );
   const closeMenu = useCallback(() => {
     setMenu(null);
     if (!pointerInside.current) setHeld(null);
   }, []);
-  // A pin is the user's own doing: show it at the top at once, even while the order is held.
+  // A pin or tab change is the user's own doing: refresh the held order at once.
   const pinsKey = pins.join("\u000a");
   useEffect(() => {
     setHeld((current) => (current ? latest.current.map((a) => a.key) : null));
-  }, [pinsKey]);
+  }, [pinsKey, tab]);
 
   const tiles = snapshot ? panelTiles(settings.panel.tiles, snapshot) : [];
   const shown: MetricKind[] = tab === "top" ? tiles : [tab];
@@ -200,6 +213,7 @@ export function PanelApp() {
           <button
             className={`icon-btn ${pinned ? "on" : ""}`}
             aria-label={t("panel.pin")}
+            aria-pressed={pinned}
             onClick={() => {
               const next = !pinned;
               setPinned(next);
@@ -227,7 +241,7 @@ export function PanelApp() {
           )}
       </div>
 
-      {tab === "top" && (
+      {(tab === "top" || tab === "cpu" || tab === "memory" || tab === "disk" || tab === "network") && (
         <div
           className="panel-apps"
           ref={listRef}
@@ -242,6 +256,16 @@ export function PanelApp() {
         >
           {apps.map((app) => {
             const label = appLabel(app, t);
+            const primaryFigure =
+              tab === "disk"
+                ? formatRateShort(app.readBytesPerSecond + app.writeBytesPerSecond, units, "storage")
+                : tab === "network"
+                  ? String(app.connections)
+                  : formatBytes(app.memoryBytes, units);
+            const secondaryFigure =
+              tab === "disk" || tab === "network"
+                ? ""
+                : formatPercent(cpuDisplay(app.cpuPercent, units), units.locale);
             return (
               <Hint key={app.key} className="max-w-[320px] whitespace-pre-line break-all" label={appHint(app, t)}>
                 <div
@@ -270,8 +294,8 @@ export function PanelApp() {
                     hwnd={app.windows.find((window) => window.visible)?.hwnd}
                   />
                   <span className="panel-app-name">{label}</span>
-                  <span className="panel-app-mem num">{formatBytes(app.memoryBytes, units)}</span>
-                  <span className="panel-app-cpu num">{formatPercent(cpuDisplay(app.cpuPercent, units), units.locale)}</span>
+                  <span className="panel-app-mem num">{primaryFigure}</span>
+                  <span className="panel-app-cpu num">{secondaryFigure}</span>
                   {canQuit(app) ? (
                     <Hint label={t("action.quitApp")}>
                       <button
@@ -295,6 +319,51 @@ export function PanelApp() {
             );
           })}
           {apps.length === 0 && <p className="empty faint">{connected ? "" : t("state.noData")}</p>}
+          {tab !== "top" && (
+            <button
+              type="button"
+              className="panel-open-tab"
+              onClick={() => void ipc.showWindow(tab)}
+            >
+              {t("panel.openTab", { name: t(`metric.${tab}`) })}
+            </button>
+          )}
+        </div>
+      )}
+      {tab === "gpu" && (
+        <div className="panel-apps">
+          {topGpuApps.map((row) => (
+            <div
+              key={row.key}
+              className={`panel-app ${row.app ? "clickable" : ""}`}
+              role={row.app ? "button" : undefined}
+              tabIndex={row.app ? 0 : undefined}
+              onClick={() => row.app && void ipc.showWindow(`app:${row.app.key}`)}
+              onKeyDown={(event) => {
+                if (row.app && (event.key === "Enter" || event.key === " ")) {
+                  event.preventDefault();
+                  void ipc.showWindow(`app:${row.app.key}`);
+                }
+              }}
+            >
+              <AppIcon name={row.name} seed={row.key} exePath={row.exePath || undefined} />
+              <span className="panel-app-name">{row.name}</span>
+              <span className="panel-app-mem num" />
+              <span className="panel-app-cpu num">{formatPercent(row.percent, units.locale, 1)}</span>
+              <span aria-hidden />
+            </div>
+          ))}
+          {topGpuApps.length === 0 && <p className="empty faint">{t("state.noData")}</p>}
+          <button type="button" className="panel-open-tab" onClick={() => void ipc.showWindow("gpu")}>
+            {t("panel.openTab", { name: t("metric.gpu") })}
+          </button>
+        </div>
+      )}
+      {(tab === "battery" || tab === "temperature") && (
+        <div className="panel-apps">
+          <button type="button" className="panel-open-tab" onClick={() => void ipc.showWindow("battery")}>
+            {t("panel.openTab", { name: t(`metric.${tab}`) })}
+          </button>
         </div>
       )}
       {menu && (
@@ -306,9 +375,15 @@ export function PanelApp() {
         />
       )}
 
-      <nav className="panel-tabs">
+      <nav className="panel-tabs" role="tablist">
         {nav.map((id) => (
-          <button key={id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+          <button
+            key={id}
+            role="tab"
+            aria-selected={tab === id}
+            className={tab === id ? "on" : ""}
+            onClick={() => setTab(id)}
+          >
             {id === "top" ? t("tab.overview") : t(`metric.${id}`)}
           </button>
         ))}
@@ -359,8 +434,22 @@ function Tile({
   t: ReturnType<typeof useStore>["t"];
   units: ReturnType<typeof useStore>["units"];
 }) {
+  const destination = metric === "temperature" ? "battery" : metric;
   return (
-    <div className="tile" style={{ ["--hue" as string]: HUES[metric] }}>
+    <div
+      className="tile clickable"
+      role="button"
+      tabIndex={0}
+      aria-label={t("panel.openTab", { name: t(`metric.${metric}`) })}
+      style={{ ["--hue" as string]: HUES[metric] }}
+      onClick={() => void ipc.showWindow(destination)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          void ipc.showWindow(destination);
+        }
+      }}
+    >
       <span className="tile-label">{t(`metric.${metric}`)}</span>
       <span className="tile-value num">{textFor(metric, snapshot, units)}</span>
       <Spark metric={metric} snapshot={snapshot} height={22} className="tile-spark" strokeWidth={1.2} />
@@ -379,8 +468,22 @@ function ListRow({
   t: ReturnType<typeof useStore>["t"];
   units: ReturnType<typeof useStore>["units"];
 }) {
+  const destination = metric === "temperature" ? "battery" : metric;
   return (
-    <div className="list-row" style={{ ["--hue" as string]: HUES[metric] }}>
+    <div
+      className="list-row clickable"
+      role="button"
+      tabIndex={0}
+      aria-label={t("panel.openTab", { name: t(`metric.${metric}`) })}
+      style={{ ["--hue" as string]: HUES[metric] }}
+      onClick={() => void ipc.showWindow(destination)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          void ipc.showWindow(destination);
+        }
+      }}
+    >
       <span className="list-label">{t(`metric.${metric}`)}</span>
       <span className="list-value num">{textFor(metric, snapshot, units)}</span>
       <Spark metric={metric} snapshot={snapshot} height={14} className="list-spark" strokeWidth={1} />

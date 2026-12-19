@@ -71,27 +71,53 @@ pub fn layout(entries: &[Entry], total: u64, used: u64, free: u64, measured: u64
     if total == 0 {
         return boxes;
     }
+    let used = used.min(total);
+    let measured = measured.min(used);
     let mut drawable: Vec<&Entry> = entries
         .iter()
         .filter(|e| !e.could_not_read && e.bytes > 0)
         .collect();
     drawable.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
 
-    for entry in drawable.iter().take(top) {
-        boxes.push(MapBox {
-            path: entry.path.clone(),
-            bytes: entry.bytes,
-            share: entry.bytes as f64 / total as f64,
-            unknown: false,
-            free: false,
-        });
+    let top_entries: Vec<&Entry> = drawable.into_iter().take(top).collect();
+    let raw_drawn: u64 = top_entries.iter().map(|entry| entry.bytes).sum();
+    let mut drawn_bytes: u64 = 0;
+
+    if raw_drawn > measured && raw_drawn > 0 {
+        let scale = measured as f64 / raw_drawn as f64;
+        let mut remaining = measured;
+        for entry in &top_entries {
+            let bytes = ((entry.bytes as f64 * scale).round() as u64).min(remaining);
+            if bytes == 0 {
+                continue;
+            }
+            remaining = remaining.saturating_sub(bytes);
+            drawn_bytes = drawn_bytes.saturating_add(bytes);
+            boxes.push(MapBox {
+                path: entry.path.clone(),
+                bytes,
+                share: bytes as f64 / total as f64,
+                unknown: false,
+                free: false,
+            });
+        }
+    } else {
+        for entry in &top_entries {
+            drawn_bytes = drawn_bytes.saturating_add(entry.bytes);
+            boxes.push(MapBox {
+                path: entry.path.clone(),
+                bytes: entry.bytes,
+                share: entry.bytes as f64 / total as f64,
+                unknown: false,
+                free: false,
+            });
+        }
     }
 
     // Measured space that did not get a box: the directories past `top`, each one too small to be
     // worth a box of its own. They were measured, so they are not the unknown region, and they
     // are not free — dropping them would leave a hole in the map that the shares then do not add
     // up to. They become one box of the rest, so the picture covers the whole volume.
-    let drawn_bytes: u64 = drawable.iter().take(top).map(|entry| entry.bytes).sum();
     let rest_bytes = measured.saturating_sub(drawn_bytes);
     if rest_bytes > 0 {
         boxes.push(MapBox {
@@ -119,11 +145,12 @@ pub fn layout(entries: &[Entry], total: u64, used: u64, free: u64, measured: u64
             free: false,
         });
     }
-    if free > 0 {
+    let free_bytes = free.min(total.saturating_sub(used));
+    if free_bytes > 0 {
         boxes.push(MapBox {
             path: String::new(),
-            bytes: free,
-            share: free as f64 / total as f64,
+            bytes: free_bytes,
+            share: free_bytes as f64 / total as f64,
             unknown: false,
             free: true,
         });
@@ -199,14 +226,77 @@ impl Ctx {
     }
 }
 
-/// Whether a directory is a junction, a symlink or a mount point. Following one would count its
-/// target twice — or in a circle, as `C:\Users\All Users` does — so reparse points are counted
-/// for their own record and never descended.
-fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
+
+const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x0000_0200;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x0000_0800;
+const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+
+/// Only true link/mount reparse points (symlinks, junctions, AppExecLinks) redirect into
+/// another location and risk double-counting or loops. Cloud Files placeholders (OneDrive
+/// `IO_REPARSE_TAG_CLOUD*`) are real directories/files on this volume and must still be walked.
+fn is_link_reparse_tag(tag: u32) -> bool {
+    matches!(tag, IO_REPARSE_TAG_SYMLINK | IO_REPARSE_TAG_MOUNT_POINT | IO_REPARSE_TAG_APPEXECLINK)
+}
+
+/// Reads a reparse point's tag (`WIN32_FIND_DATAW.dwReserved0`) via `FindFirstFileW`.
+fn reparse_tag(path: &Path) -> Option<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut data = WIN32_FIND_DATAW::default();
+    let handle = unsafe { FindFirstFileW(windows::core::PCWSTR(wide.as_ptr()), &mut data) }.ok()?;
+    let _ = unsafe { FindClose(handle) };
+    Some(data.dwReserved0)
+}
+
+/// Whether `path` is a symlink, junction, mount point or AppExecLink that should not be followed.
+fn is_link_reparse_point(path: &Path, meta: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
-    // FILE_ATTRIBUTE_REPARSE_POINT, from winnt.h.
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        return false;
+    }
+    match reparse_tag(path) {
+        Some(tag) => is_link_reparse_tag(tag),
+        // Could not inspect the tag: conservatively skip to avoid symlink loops.
+        None => true,
+    }
+}
+
+/// Actual on-disk bytes for sparse, compressed, or cloud-placeholder files (`GetCompressedFileSizeW`),
+/// falling back to logical length for regular files or if the query fails.
+fn file_disk_size(path: &Path, meta: &std::fs::Metadata) -> u64 {
+    use std::os::windows::fs::MetadataExt;
+    const ALLOCATED_SIZE_ATTRS: u32 = FILE_ATTRIBUTE_SPARSE_FILE
+        | FILE_ATTRIBUTE_COMPRESSED
+        | FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        | FILE_ATTRIBUTE_REPARSE_POINT;
+    if meta.file_attributes() & ALLOCATED_SIZE_ATTRS == 0 {
+        return meta.len();
+    }
+    compressed_file_size(path).unwrap_or_else(|| meta.len())
+}
+
+fn compressed_file_size(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::{GetLastError, NO_ERROR};
+    use windows::Win32::Storage::FileSystem::{GetCompressedFileSizeW, INVALID_FILE_SIZE};
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut high = 0u32;
+    let low = unsafe { GetCompressedFileSizeW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut high)) };
+    if low == INVALID_FILE_SIZE && unsafe { GetLastError() } != NO_ERROR {
+        return None;
+    }
+    Some((u64::from(high) << 32) | u64::from(low))
 }
 
 /// Files at least this large are asked for their identity, so a hard link is counted once. Below
@@ -287,7 +377,7 @@ fn walk_dir(dir: &Path, min_bytes: u64, depth: usize, ctx: &mut Ctx) -> (u64, Ve
                 continue;
             }
         };
-        if is_reparse_point(&meta) {
+        if is_link_reparse_point(&path, &meta) {
             // A link's bytes belong to whatever it points at, which is counted where it lives.
             // Counting them here as well is what made the total exceed the volume.
             continue;
@@ -308,7 +398,7 @@ fn walk_dir(dir: &Path, min_bytes: u64, depth: usize, ctx: &mut Ctx) -> (u64, Ve
                 residual += size;
             }
         } else {
-            let len = meta.len();
+            let len = file_disk_size(&path, &meta);
             // A hard link's bytes are already counted under the name the walk reached first.
             // Asking costs one file open, so only files big enough to matter are asked.
             if len >= LINK_CHECK_BYTES {
@@ -531,5 +621,31 @@ mod tests {
         assert_eq!(shown, 3, "the three biggest are drawn");
         assert!(boxes.iter().all(|b| !b.unknown), "nothing was unmeasured");
         assert!((shares(&boxes) - 1.0).abs() < 1e-9, "the shares still add to the whole volume");
+    }
+
+    #[test]
+    fn only_link_reparse_tags_are_skipped_and_onedrive_cloud_tags_are_walked() {
+        assert!(is_link_reparse_tag(IO_REPARSE_TAG_SYMLINK));
+        assert!(is_link_reparse_tag(IO_REPARSE_TAG_MOUNT_POINT));
+        assert!(is_link_reparse_tag(IO_REPARSE_TAG_APPEXECLINK));
+        // OneDrive Cloud Files reparse tags (IO_REPARSE_TAG_CLOUD through CLOUD_F).
+        assert!(!is_link_reparse_tag(0x9000_001A));
+        assert!(!is_link_reparse_tag(0x9000_101A));
+        assert!(!is_link_reparse_tag(0x9000_301A));
+        assert!(!is_link_reparse_tag(0x9000_F01A));
+        // Deduplication / WOF compressed file reparse tags are not links either.
+        assert!(!is_link_reparse_tag(0x8000_0017));
+    }
+
+    #[test]
+    fn drawable_boxes_clamp_when_walk_exceeds_volume_used() {
+        // Walk counted 1200 across two entries, while the volume reports only 800 used and 200 free.
+        let entries = vec![entry("a", 750), entry("b", 450)];
+        let boxes = layout(&entries, 1000, 800, 200, 1200, 40);
+        let total_share = shares(&boxes);
+        assert!(total_share <= 1.0 + 1e-9, "shares must never exceed 1.0 (got {total_share})");
+        assert!((total_share - 1.0).abs() < 1e-9, "shares should still account for the volume (got {total_share})");
+        let drawn_used: u64 = boxes.iter().filter(|b| !b.free).map(|b| b.bytes).sum();
+        assert_eq!(drawn_used, 800);
     }
 }

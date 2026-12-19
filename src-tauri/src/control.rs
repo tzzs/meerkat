@@ -8,13 +8,14 @@
 
 use serde::{Deserialize, Serialize};
 use windows::core::s;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, NTSTATUS};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, NTSTATUS};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows::Win32::System::Threading::{
-    OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation, ABOVE_NORMAL_PRIORITY_CLASS,
-    BELOW_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
-    PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION,
+    GetProcessTimes, OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
+    ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, IDLE_PRIORITY_CLASS,
+    NORMAL_PRIORITY_CLASS, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
     PROCESS_SUSPEND_RESUME,
 };
 
@@ -89,12 +90,41 @@ type SuspendFn = unsafe extern "system" fn(HANDLE) -> NTSTATUS;
 /// in ntdll by name.
 pub fn set_suspended(pid: u32, suspend: bool) -> Result<(), String> {
     let process = open(pid, PROCESS_SUSPEND_RESUME)?;
+    call_suspend_resume(process.0, suspend)
+}
+
+/// Resumes `pid` only if its creation timestamp matches `expected_started_at_ms` (verified on
+/// the same handle before invoking `NtResumeProcess`), so PID reuse after a crash or reboot can
+/// never touch an unrelated process. Returns `Ok(true)` if resumed, `Ok(false)` if skipped due
+/// to a missing/mismatched creation time.
+pub fn resume_verified(pid: u32, expected_started_at_ms: u64) -> Result<bool, String> {
+    if expected_started_at_ms == 0 {
+        return Ok(false);
+    }
+    let process = open(pid, PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION)?;
+    let actual = process_started_at_ms(process.0);
+    if actual != Some(expected_started_at_ms) {
+        return Ok(false);
+    }
+    call_suspend_resume(process.0, false)?;
+    Ok(true)
+}
+
+fn process_started_at_ms(handle: HANDLE) -> Option<u64> {
+    let (mut created, mut exited, mut kernel, mut user) =
+        (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    crate::metrics::ntproc::filetime_to_unix_ms(ticks)
+}
+
+fn call_suspend_resume(handle: HANDLE, suspend: bool) -> Result<(), String> {
     let name = if suspend { s!("NtSuspendProcess") } else { s!("NtResumeProcess") };
     let ntdll = unsafe { GetModuleHandleA(s!("ntdll.dll")) }.map_err(|e| e.message())?;
     let address = unsafe { GetProcAddress(ntdll, name) }.ok_or("ntdll does not export it")?;
     // SAFETY: both functions take one process handle and return an NTSTATUS.
     let call: SuspendFn = unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SuspendFn>(address) };
-    let status = unsafe { call(process.0) };
+    let status = unsafe { call(handle) };
     if status.0 < 0 {
         return Err(format!("NTSTATUS 0x{:08X}", status.0));
     }
@@ -119,7 +149,14 @@ mod tests {
         set_efficiency(pid, false, Priority::Normal).expect("efficiency off");
         set_priority(pid, Priority::BelowNormal).expect("priority");
         set_suspended(pid, true).expect("suspend");
-        set_suspended(pid, false).expect("resume");
+        // Mismatched creation time must refuse to touch the process.
+        assert_eq!(resume_verified(pid, 1).expect("mismatch check"), false);
+        assert_eq!(resume_verified(pid, 0).expect("zero check"), false);
+        let actual = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+            .ok()
+            .and_then(|h| process_started_at_ms(h.0))
+            .expect("child has a creation timestamp");
+        assert_eq!(resume_verified(pid, actual).expect("matching resume"), true);
         let _ = child.kill();
         let _ = child.wait();
     }

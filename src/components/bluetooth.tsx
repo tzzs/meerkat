@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { ipc } from "../lib/ipc";
-import { useLoaded } from "../lib/use-loaded";
 import { visibleSections } from "../lib/sections";
 import { useStore } from "../lib/store";
 import type { BluetoothBattery, BluetoothDevice } from "../lib/types";
+import { Button } from "./ui/button";
 import { Card, Meter, Sections } from "./ui";
 
 /**
@@ -16,9 +17,38 @@ import { Card, Meter, Sections } from "./ui";
 export function BluetoothTab() {
   const { settings, t } = useStore();
   const order = visibleSections(settings, "bluetooth");
-  // Two minutes: a battery moves by a percent or two over hours, and every ask opens a radio
-  // link, which costs the very battery being reported.
-  const devices = useLoaded(() => ipc.bluetoothDevices(), [] as BluetoothDevice[], [], 120_000);
+  const [devices, setDevices] = useState<BluetoothDevice[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const seqRef = useRef(0);
+
+  const load = useCallback(async (force: boolean) => {
+    const seq = ++seqRef.current;
+    if (force) setRefreshing(true);
+    try {
+      const next = await ipc.bluetoothDevices(force);
+      if (seq !== seqRef.current) return;
+      setDevices(next);
+    } finally {
+      if (seq === seqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void load(false);
+    // Two minutes: a battery moves by a percent or two over hours, and every ask opens a radio
+    // link, which costs the very battery being reported.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void load(false);
+    }, 120_000);
+    return () => {
+      seqRef.current += 1;
+      window.clearInterval(timer);
+    };
+  }, [load]);
 
   const rows = useMemo(() => [...devices].sort(byBattery), [devices]);
   const reading = rows.filter((d) => d.battery.state === "percent").length;
@@ -32,19 +62,34 @@ export function BluetoothTab() {
             <Card
               title={t("bluetooth.devices")}
               right={
-                rows.length > 0 ? (
-                  <span className="faint num">
-                    {reading}/{rows.length}
-                  </span>
-                ) : undefined
+                <div className="flex items-center gap-2">
+                  {rows.length > 0 && (
+                    <span className="faint num">
+                      {reading}/{rows.length}
+                    </span>
+                  )}
+                  <Button
+                    variant="chip"
+                    className="border-input"
+                    disabled={loading || refreshing}
+                    onClick={() => void load(true)}
+                  >
+                    <RefreshCw size={13} aria-hidden="true" className={refreshing ? "animate-spin" : undefined} />
+                    {t("bluetooth.refresh")}
+                  </Button>
+                </div>
               }
             >
-              {rows.length === 0 ? (
+              {loading || (refreshing && rows.length === 0) ? (
+                <p className="empty faint" role="status">
+                  {t("bluetooth.reading")}
+                </p>
+              ) : rows.length === 0 ? (
                 <p className="empty faint">{t("bluetooth.empty")}</p>
               ) : (
                 <div className="rows">
-                  {rows.map((device) => (
-                    <div className="row bt-row" key={`${device.kind}:${device.name}`}>
+                  {rows.map((device, index) => (
+                    <div className="row bt-row" key={device.id || `${device.kind}:${device.name}:${index}`}>
                       <span className="bt-kind">{device.kind === "le" ? "LE" : "BT"}</span>
                       <div className="row-main">
                         <span className="row-name">{device.name || t("bluetooth.classic")}</span>

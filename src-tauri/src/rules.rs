@@ -83,8 +83,10 @@ impl Rules {
             self.rules.push(rule.clone());
         }
         self.save()?;
+        let mut attempted = 0usize;
         let mut errors = Vec::new();
         for process in running.iter().filter(|p| p.can_quit) {
+            attempted += 1;
             let result = if rule.efficiency != before.efficiency {
                 control::set_efficiency(process.pid, rule.efficiency, rule.priority.unwrap_or(Priority::Normal))
             } else if rule.priority != before.priority && !rule.efficiency {
@@ -98,16 +100,17 @@ impl Rules {
             self.applied.insert(instance(process));
         }
         // Some helpers of an app refuse (a sandboxed renderer, say); the rule still stands for
-        // the rest, so only a total failure is reported.
-        if !errors.is_empty() && errors.len() == running.len() {
+        // the rest, so only a total failure across all attempted processes is reported.
+        if attempted > 0 && errors.len() == attempted {
             return Err(errors.remove(0));
         }
         Ok(())
     }
 
-    /// Applies the rules to processes seen for the first time: an app restarted, or a new
-    /// helper of one already running.
+    /// Prunes dead or reused PIDs from `self.paused`, and applies rules to processes seen for the
+    /// first time: an app restarted, or a new helper of one already running.
     pub fn enforce(&mut self, apps: &[AppInfo], processes: &HashMap<u32, &ProcSample>) {
+        self.prune_paused(processes);
         if self.rules.iter().all(|rule| !rule.efficiency && rule.priority.is_none()) {
             return;
         }
@@ -135,6 +138,26 @@ impl Rules {
         self.applied.retain(|id| live.contains(id));
     }
 
+    fn prune_paused(&mut self, processes: &HashMap<u32, &ProcSample>) {
+        if self.paused.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for list in self.paused.values_mut() {
+            let before = list.len();
+            list.retain(|(pid, started)| {
+                processes.get(pid).is_some_and(|p| p.started_at_ms.unwrap_or(0) == *started)
+            });
+            changed |= list.len() != before;
+        }
+        let before_keys = self.paused.len();
+        self.paused.retain(|_, list| !list.is_empty());
+        changed |= self.paused.len() != before_keys;
+        if changed {
+            self.save_paused();
+        }
+    }
+
     /// Pauses or resumes an app's processes. Never Meerkat itself or anything it started (its
     /// WebView2 processes share a group with every other app's), and never Explorer, which is the
     /// taskbar and desktop the user would need to undo it.
@@ -142,15 +165,22 @@ impl Rules {
         let mut changed = 0;
         let mut last_error = None;
         if pause {
+            let already_paused: HashSet<Instance> = self.paused.values().flatten().copied().collect();
             let mut list = Vec::new();
             for process in running.iter().filter(|p| p.can_quit && !protected.contains(&p.pid)) {
                 if process.name.eq_ignore_ascii_case("explorer.exe") {
                     continue;
                 }
+                let id = instance(process);
+                // NtSuspendProcess increments a suspend count; never double-suspend an instance
+                // that is already paused.
+                if already_paused.contains(&id) {
+                    continue;
+                }
                 match control::set_suspended(process.pid, true) {
                     Ok(()) => {
                         changed += 1;
-                        list.push(instance(process));
+                        list.push(id);
                     }
                     Err(error) => last_error = Some(error),
                 }
@@ -165,8 +195,9 @@ impl Rules {
                 if !alive.contains(&(pid, started)) {
                     continue;
                 }
-                match control::set_suspended(pid, false) {
-                    Ok(()) => changed += 1,
+                match control::resume_verified(pid, started) {
+                    Ok(true) => changed += 1,
+                    Ok(false) => {}
                     Err(error) => last_error = Some(error),
                 }
             }
@@ -178,10 +209,11 @@ impl Rules {
         }
     }
 
-    /// Lets every paused process run again; called on the way out.
+    /// Lets every paused process run again; called on the way out. Verifies each process's
+    /// start time so a reused PID is never touched.
     pub fn resume_all(&mut self) {
-        for (pid, _) in self.paused.values().flatten() {
-            let _ = control::set_suspended(*pid, false);
+        for (pid, started) in self.paused.values().flatten() {
+            let _ = control::resume_verified(*pid, *started);
         }
         self.paused.clear();
         self.save_paused();
@@ -191,24 +223,29 @@ impl Rules {
     pub fn annotate(&self, apps: &mut [AppInfo]) {
         for app in apps {
             let rule = self.rule(&app.key);
+            let paused = self
+                .paused
+                .get(&app.key)
+                .is_some_and(|list| list.iter().any(|(pid, _)| app.pids.contains(pid)));
             app.control = AppControl {
                 efficiency: rule.is_some_and(|r| r.efficiency),
                 priority: rule.and_then(|r| r.priority),
                 mute_alerts: rule.is_some_and(|r| r.mute_alerts),
-                paused: self.paused.contains_key(&app.key),
+                paused,
             };
         }
     }
 
     /// A previous run that ended while something was paused left the list behind. Those
-    /// processes, if they still exist, are resumed now: nothing would otherwise ever do it.
+    /// processes, if they still exist with the same start time, are resumed now: nothing would
+    /// otherwise ever do it.
     fn resume_left_paused(&mut self) {
         let left = fs::read_to_string(&self.paused_path)
             .ok()
             .and_then(|raw| serde_json::from_str::<HashMap<String, Vec<Instance>>>(&raw).ok())
             .unwrap_or_default();
-        for (pid, _) in left.values().flatten() {
-            let _ = control::set_suspended(*pid, false);
+        for (pid, started) in left.values().flatten() {
+            let _ = control::resume_verified(*pid, *started);
         }
         let _ = fs::remove_file(&self.paused_path);
     }
@@ -272,6 +309,74 @@ mod tests {
         rules.annotate(&mut apps);
         assert_eq!(apps[0].control.priority, Some(Priority::BelowNormal));
         assert_eq!(apps[1].control, AppControl::default());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn test_proc(pid: u32, started_at_ms: u64, can_quit: bool) -> ProcSample {
+        ProcSample {
+            pid,
+            ppid: None,
+            name: "app.exe".into(),
+            exe: r"C:\Apps\app.exe".into(),
+            dir: r"c:\apps".into(),
+            session: Some(1),
+            memory_bytes: 0,
+            cpu_percent: 0.0,
+            read_total: 0,
+            write_total: 0,
+            started_at_ms: Some(started_at_ms),
+            args: Vec::new(),
+            measurable: true,
+            can_quit,
+            private_bytes: 0,
+            threads: 1,
+            handles: 1,
+            project: None,
+        }
+    }
+
+    #[test]
+    fn set_reports_error_when_all_can_quit_processes_fail() {
+        let dir = temp_dir("err-denom");
+        let mut rules = Rules::open(&dir);
+        let unquittable = test_proc(4, 100, false);
+        let bogus_quittable = test_proc(0xFFFF_FFF0, 200, true);
+        let result = rules.set(
+            AppRule { key: "k".into(), name: "K".into(), priority: Some(Priority::BelowNormal), ..Default::default() },
+            &[&unquittable, &bogus_quittable],
+        );
+        assert!(result.is_err(), "1 of 1 attempted processes failed, must return Err");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn enforce_prunes_dead_and_reused_pids_from_paused() {
+        let dir = temp_dir("prune-paused");
+        let mut rules = Rules::open(&dir);
+        rules.paused.insert("a".into(), vec![(100, 1_000), (200, 2_000)]);
+        rules.paused.insert("b".into(), vec![(300, 3_000)]);
+
+        let alive_same = test_proc(100, 1_000, true);
+        let reused_pid = test_proc(200, 9_999, true);
+        let processes = HashMap::from([(100, &alive_same), (200, &reused_pid)]);
+
+        rules.enforce(&[], &processes);
+        assert_eq!(rules.paused.get("a"), Some(&vec![(100, 1_000)]));
+        assert!(!rules.paused.contains_key("b"), "dead app entry is removed completely");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pause_does_not_double_suspend_an_already_paused_instance() {
+        let dir = temp_dir("no-double-suspend");
+        let mut rules = Rules::open(&dir);
+        // Pretend an invalid PID is already paused: if pause() tried to suspend it again,
+        // control::set_suspended would fail and return Err.
+        let already = test_proc(0xFFFF_FFF0, 1234, true);
+        rules.paused.insert("k".into(), vec![(0xFFFF_FFF0, 1234)]);
+        let changed = rules.pause("k", true, &[&already], &HashSet::new()).expect("already paused is skipped");
+        assert_eq!(changed, 0);
+        assert_eq!(rules.paused.get("k"), Some(&vec![(0xFFFF_FFF0, 1234)]));
         let _ = fs::remove_dir_all(dir);
     }
 

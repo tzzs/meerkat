@@ -102,6 +102,7 @@ fn run() -> tauri::Result<()> {
             ipc::runaway,
             ipc::runaway_dismiss,
             ipc::quit_app,
+            ipc::quit_process,
             ipc::quit_meerkat,
             ipc::log_frontend,
             ipc::hide_panel,
@@ -276,7 +277,13 @@ fn on_exit(app: &AppHandle) {
         drop(history);
         state.app_history.lock().unwrap_or_else(|p| p.into_inner()).flush();
         state.daily.lock().unwrap_or_else(|p| p.into_inner()).save();
-        state.perf.lock().unwrap_or_else(|p| p.into_inner()).flush();
+        {
+            let mut perf = state.perf.lock().unwrap_or_else(|p| p.into_inner());
+            if perf.status().active {
+                let _ = perf.stop();
+            }
+            perf.flush();
+        }
         // A paused app must not outlive the program that paused it. A crash skips this; the
         // list on disk catches that case at the next start (rules.rs).
         state.rules.lock().unwrap_or_else(|p| p.into_inner()).resume_all();
