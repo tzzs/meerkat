@@ -169,7 +169,14 @@
   border-radius: var(--r-pill);
   background: var(--surface);
   overflow-x: auto;
-  scrollbar-width: none;
+  /* Keep an affordance when tabs overflow; it takes space only at compact widths. */
+}
+.tabbar [role="tablist"]::-webkit-scrollbar {
+  height: 6px;
+}
+.tabbar [role="tablist"]::-webkit-scrollbar-thumb {
+  background: var(--text-2);
+  border: 0;
 }
 
 /* Vitals' tab: a rounded-off capsule that takes the metric's own colour when it is the one

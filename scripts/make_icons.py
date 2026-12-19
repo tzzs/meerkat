@@ -59,7 +59,7 @@ def main():
 
     # The shell picks the nearest entry. These are the sizes a shortcut, a title bar and a
     # file list actually ask for, and each one is downscaled from the source directly.
-    ico_sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+    ico_sizes = [(16, 16), (20, 20), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
     frames = [draw(source, edge) for edge, _ in ico_sizes]
     frames[-1].save(
         os.path.join(OUT, "icon.ico"),

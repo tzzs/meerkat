@@ -872,6 +872,7 @@ export function AppTable({
       <div className="table-tools">
         <input
           className="find"
+          aria-label={t("action.searchPlaceholder")}
           placeholder={t("action.searchPlaceholder")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
