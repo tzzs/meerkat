@@ -11,12 +11,22 @@ export function useLoaded<T>(load: () => Promise<T>, initial: T, deps: unknown[]
     let alive = true;
     const run = () => void load().then((next) => alive && setValue(next));
     run();
-    const timer = window.setInterval(run, everyMs);
+    if (everyMs <= 0) {
+      return () => {
+        alive = false;
+      };
+    }
+    const tick = () => {
+      if (document.visibilityState !== "hidden") run();
+    };
+    const timer = window.setInterval(tick, everyMs);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
     };
     // The loader is a new closure every render; what it reads is what the caller lists in deps.
-  }, deps);
+  }, [...deps, everyMs]);
   return value;
 }

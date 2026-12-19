@@ -101,7 +101,7 @@ impl AppHistory {
             .or_else(|error| {
                 // A database that cannot be opened (a disk full when it was last written, a
                 // file from a future version) is moved aside rather than blocking the app.
-                eprintln!("apps.db: {error}; starting a new one");
+                crate::diag::warn(format!("apps.db: {error}; starting a new one"));
                 let _ = std::fs::rename(&path, path.with_extension("db.bad"));
                 Connection::open(&path)
             })

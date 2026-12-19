@@ -30,10 +30,15 @@ function useSystemEvents(rangeSeconds: number): SystemEvent[] {
     let alive = true;
     const load = () => void ipc.systemEvents(rangeSeconds).then((next) => alive && setEvents(next));
     load();
-    const timer = window.setInterval(load, 120_000);
+    const tick = () => {
+      if (document.visibilityState !== "hidden") load();
+    };
+    const timer = window.setInterval(tick, 120_000);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
     };
   }, [rangeSeconds]);
   return events;

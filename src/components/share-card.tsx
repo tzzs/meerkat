@@ -14,7 +14,7 @@ import { SHARE_CARD, shareFigures, shareLayout, type ShareCardInput } from "../l
  * second app.
  */
 export function ShareCardButton() {
-  const { snapshot, units, t } = useStore();
+  const { snapshot, settings, units, t } = useStore();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -31,17 +31,31 @@ export function ShareCardButton() {
     [snapshot, units, t],
   );
 
-  // Repainted with the figures, not on a timer: the card is a still of the moment it was made.
+  const rows = useMemo(() => shareFigures(card), [card]);
+  const signature = useMemo(
+    () =>
+      JSON.stringify([
+        settings.theme,
+        card.title,
+        card.subtitle,
+        rows.map((row) => [row.metric, row.label, row.text, row.ratio === null ? null : Math.round(row.ratio * 100)]),
+      ]),
+    [settings.theme, card.title, card.subtitle, rows],
+  );
+  const renderedCard = useMemo<ShareCardInput>(
+    () => ({ title: card.title, subtitle: card.subtitle, figures: rows }),
+    [signature],
+  );
+
+  // Repainted only when a displayed figure, subtitle, or theme actually changes.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     canvas.width = SHARE_CARD.width;
     canvas.height = SHARE_CARD.height;
     const ctx = canvas.getContext("2d");
-    if (ctx) drawCard(ctx, card);
-  }, [card]);
-
-  const rows = shareFigures(card);
+    if (ctx) drawCard(ctx, renderedCard);
+  }, [renderedCard, signature]);
 
   return (
     <div className="share-card-wrap">

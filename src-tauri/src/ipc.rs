@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -28,7 +28,7 @@ pub struct AppState {
     /// Bytes per local day, which is what "today", the last 7 and the last 30 add up.
     pub daily: Mutex<crate::daily::Daily>,
     /// Every process of the last tick; the snapshot only carries them grouped into apps.
-    pub processes: RwLock<Vec<crate::metrics::grouping::ProcSample>>,
+    pub processes: RwLock<Arc<Vec<crate::metrics::grouping::ProcSample>>>,
     /// What each app did, minute by minute (apphistory.rs).
     pub app_history: Mutex<crate::apphistory::AppHistory>,
     /// How each app should run, and which of them are paused.
@@ -621,7 +621,7 @@ fn running_of(state: &AppState, key: &str) -> Vec<crate::metrics::grouping::Proc
 /// Meerkat and everything it started: its own WebView2 processes are grouped with every other
 /// program's WebView2, and pausing that group must not freeze the window doing the pausing.
 fn own_tree(state: &AppState) -> HashSet<u32> {
-    let processes = state.processes.read().unwrap_or_else(|p| p.into_inner());
+    let processes = Arc::clone(&state.processes.read().unwrap_or_else(|p| p.into_inner()));
     let mut tree: HashSet<u32> = [std::process::id()].into_iter().collect();
     loop {
         let before = tree.len();
@@ -638,7 +638,7 @@ fn own_tree(state: &AppState) -> HashSet<u32> {
 
 /// The processes of one app, one row each, heaviest first. The snapshot carries apps already
 /// grouped, which is what every list needs; the detail view is the one place that opens a group.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn app_processes(state: State<'_, AppState>, key: String) -> Vec<crate::models::ProcessRow> {
     let pids: HashSet<u32> = match state
         .latest
@@ -650,7 +650,7 @@ pub fn app_processes(state: State<'_, AppState>, key: String) -> Vec<crate::mode
         Some(pids) => pids,
         None => return Vec::new(),
     };
-    let processes = state.processes.read().unwrap_or_else(|p| p.into_inner());
+    let processes = Arc::clone(&state.processes.read().unwrap_or_else(|p| p.into_inner()));
     let mut rows: Vec<crate::models::ProcessRow> =
         processes.iter().filter(|p| pids.contains(&p.pid)).map(|p| p.row()).collect();
     rows.sort_by(|a, b| b.memory_bytes.cmp(&a.memory_bytes));
@@ -691,7 +691,7 @@ pub fn focus_window(state: State<'_, AppState>, hwnd: isize) -> Result<(), Strin
 /// Opens Explorer on the folder holding an executable, with the file selected. The path must be
 /// one Meerkat itself reported: it ends up on a command line, and only paths that came from the
 /// process table are known to be plain file paths.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let known = state
@@ -714,7 +714,7 @@ pub fn reveal_in_explorer(state: State<'_, AppState>, path: String) -> Result<()
 
 /// Opens an app's project folder in Explorer. Looked up by app key, so the only folders this can
 /// open are ones Meerkat itself worked out from a running process.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_project(state: State<'_, AppState>, key: String) -> Result<(), String> {
     let folder = state
         .latest
@@ -730,7 +730,7 @@ pub fn open_project(state: State<'_, AppState>, key: String) -> Result<(), Strin
 }
 
 /// Bytes per local day for the last `days` days, oldest first, zero for days Meerkat did not run.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn daily_totals(state: State<'_, AppState>, days: u32) -> Vec<crate::models::DailyTotal> {
     let today = crate::metrics::local_day(crate::history::now_seconds() * 1000);
     state
@@ -741,7 +741,7 @@ pub fn daily_totals(state: State<'_, AppState>, days: u32) -> Vec<crate::models:
 }
 
 /// The heaviest apps over the last `range_seconds`, by one measure.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn app_ranking(state: State<'_, AppState>, range_seconds: u64, by: crate::apphistory::RankBy) -> Vec<crate::apphistory::AppUsage> {
     let now = crate::history::now_seconds();
     let history = state.app_history.lock().unwrap_or_else(|p| p.into_inner());
@@ -749,7 +749,7 @@ pub fn app_ranking(state: State<'_, AppState>, range_seconds: u64, by: crate::ap
 }
 
 /// The heaviest apps since local midnight by one measure: "who wrote the most today".
-#[tauri::command]
+#[tauri::command(async)]
 pub fn app_ranking_today(state: State<'_, AppState>, by: crate::apphistory::RankBy) -> Vec<crate::apphistory::AppUsage> {
     let now = crate::history::now_seconds();
     let today = crate::metrics::local_day(now * 1000);
@@ -759,7 +759,7 @@ pub fn app_ranking_today(state: State<'_, AppState>, by: crate::apphistory::Rank
 }
 
 /// What was running at one moment (Unix milliseconds), busiest first.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn apps_at(state: State<'_, AppState>, at_ms: u64) -> Vec<crate::apphistory::AppUsage> {
     let history = state.app_history.lock().unwrap_or_else(|p| p.into_inner());
     history.at(at_ms / 1000, 12)
@@ -767,7 +767,7 @@ pub fn apps_at(state: State<'_, AppState>, at_ms: u64) -> Vec<crate::apphistory:
 
 /// One app's history over the last `range_seconds`, in steps that keep a chart to a few hundred
 /// points whatever the range.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn app_series(state: State<'_, AppState>, key: String, range_seconds: u64) -> Vec<crate::apphistory::AppPoint> {
     let now = crate::history::now_seconds();
     let step = match range_seconds {
@@ -798,14 +798,14 @@ pub async fn system_events(app: AppHandle, range_seconds: u64) -> Vec<crate::eve
     read
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rules_list(state: State<'_, AppState>) -> Vec<crate::rules::AppRule> {
     state.rules.lock().unwrap_or_else(|p| p.into_inner()).list()
 }
 
 /// Stores an app's rule and applies it to what is running now; from then on every process the
 /// app starts gets it too.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rule_set(state: State<'_, AppState>, rule: crate::rules::AppRule) -> Result<(), String> {
     let running = running_of(&state, &rule.key);
     let refs: Vec<&crate::metrics::grouping::ProcSample> = running.iter().collect();
@@ -813,7 +813,7 @@ pub fn rule_set(state: State<'_, AppState>, rule: crate::rules::AppRule) -> Resu
 }
 
 /// Pauses or resumes every process of an app this user may control. Returns how many changed.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn app_pause(state: State<'_, AppState>, key: String, pause: bool) -> Result<usize, String> {
     let running = running_of(&state, &key);
     let refs: Vec<&crate::metrics::grouping::ProcSample> = running.iter().collect();

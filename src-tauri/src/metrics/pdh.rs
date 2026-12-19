@@ -1,6 +1,8 @@
 //! Minimal PerfData Helper wrapper: one query, several counters, wildcard instances.
 //! Lives entirely on the sampler thread, so handles never cross a thread boundary.
 
+use std::sync::Mutex;
+
 use windows::Win32::System::Performance::{
     PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
     PdhGetFormattedCounterValue, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE,
@@ -14,6 +16,15 @@ use windows::core::PCWSTR;
 const PDH_CSTATUS_VALID_DATA: u32 = 0x0;
 const PDH_CSTATUS_NEW_DATA: u32 = 0x1;
 
+/// Windows' `pdh.dll` keeps process-wide internal state that can corrupt its heap when multiple
+/// threads open, collect, or close queries concurrently (as parallel unit tests do). In normal
+/// operation only the sampler thread touches PDH, so this lock is uncontended.
+static PDH_LOCK: Mutex<()> = Mutex::new(());
+
+fn pdh_guard() -> std::sync::MutexGuard<'static, ()> {
+    PDH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub struct Counter {
     handle: windows::Win32::System::Performance::PDH_HCOUNTER,
 }
@@ -25,6 +36,7 @@ pub struct PdhQuery {
 
 impl PdhQuery {
     pub fn new() -> Option<Self> {
+        let _guard = pdh_guard();
         let mut handle = PDH_HQUERY::default();
         let status = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut handle) };
         if status != 0 || handle.0.is_null() {
@@ -34,6 +46,7 @@ impl PdhQuery {
     }
 
     pub fn add(&mut self, path: &str) -> Option<usize> {
+        let _guard = pdh_guard();
         let mut handle = windows::Win32::System::Performance::PDH_HCOUNTER::default();
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
         let status = unsafe {
@@ -48,9 +61,11 @@ impl PdhQuery {
 
     /// Rate counters need two collections before the first value is meaningful.
     pub fn collect(&mut self) -> bool {
+        let _guard = pdh_guard();
         (unsafe { PdhCollectQueryData(self.handle) }) == 0
     }
     pub fn value(&self, index: usize) -> Option<f64> {
+        let _guard = pdh_guard();
         let counter = self.counters.get(index)?;
         let mut value = windows::Win32::System::Performance::PDH_FMT_COUNTERVALUE::default();
         let status =
@@ -71,6 +86,7 @@ impl PdhQuery {
 
     /// Every instance of a wildcard counter, as (instance name, value).
     pub fn array(&self, index: usize) -> Vec<(String, f64)> {
+        let _guard = pdh_guard();
         let Some(counter) = self.counters.get(index) else {
             return Vec::new();
         };
@@ -119,6 +135,7 @@ impl PdhQuery {
 impl Drop for PdhQuery {
     fn drop(&mut self) {
         if !self.handle.0.is_null() {
+            let _guard = pdh_guard();
             unsafe {
                 PdhCloseQuery(self.handle);
             }

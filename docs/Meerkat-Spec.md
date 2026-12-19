@@ -1,3 +1,5 @@
+> **Archived early v1 design notes.** Current behavior, UI, and architecture are documented in [README.md](../README.md).
+
 # Vitals → Meerkat：功能与 UI 梳理，以及 Windows 版落地方案
 
 来源：<https://vitalsmac.com/> （含 `llms.txt`、`llms-full.txt`、`changelog.md`、`windows.md`，抓取于 2026-10-07，App 版本 1.3.5）

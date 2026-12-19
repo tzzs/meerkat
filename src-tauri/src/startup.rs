@@ -712,7 +712,12 @@ fn scan_registry(source: StartupSource) -> Result<Vec<Observation>, StartupError
     if !source.registry() {
         return Err(StartupErrorCode::Unsupported);
     }
-    let key = open_registry(source, false)?;
+    let key = match open_registry(source, false) {
+        Ok(key) => key,
+        // A clean Windows profile may not have a Run key yet; absent means empty, not unavailable.
+        Err(StartupErrorCode::NotFound) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
     let approved = read_startup_approved(source);
     let modified_at_ms = registry_modified_ms(&key);
     let own_exe = std::env::current_exe().unwrap_or_default();

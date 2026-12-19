@@ -753,17 +753,16 @@ export function MemoryTab({ search }: { search?: string }) {
 
 function useDailyTotals(days: number): DailyTotal[] {
   const [rows, setRows] = useState<DailyTotal[]>([]);
-  useEffect(() => {
-    let alive = true;
-    const load = () => void ipc.dailyTotals(days).then((next) => alive && setRows(next));
-    load();
-    // The store moves once a minute; the live "today" figure fills the gap in between.
-    const timer = window.setInterval(load, 60_000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [days]);
+  // The store moves once a minute; the live "today" figure fills the gap in between.
+  usePolling(
+    (alive) => {
+      void ipc.dailyTotals(days).then((next) => {
+        if (alive()) setRows(next);
+      });
+    },
+    60_000,
+    [days],
+  );
   return rows;
 }
 

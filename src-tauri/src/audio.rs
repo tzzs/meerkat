@@ -57,11 +57,11 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use windows::core::{GUID, Interface, PCWSTR, PWSTR};
+use windows::core::{GUID, HRESULT, Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, PROPERTYKEY, RPC_E_CHANGED_MODE};
 use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::{
@@ -565,6 +565,14 @@ struct SessionInfo {
     endpoint_id: String,
 }
 
+/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)` — returned by `GetDefaultAudioEndpoint` when no
+/// device of that direction is attached (commonly `Role::Capture` with no microphone).
+const HRESULT_ELEMENT_NOT_FOUND: HRESULT = HRESULT(0x8007_0490u32 as i32);
+
+fn is_element_not_found(err: &str) -> bool {
+    err.contains("0x80070490")
+}
+
 /// Enumerates every session attached to the default endpoint of `role` and calls `visit` for
 /// each, with the session's COM volume control still alive. Must be called with COM initialized
 /// on the current thread (i.e. inside a [`ComGuard`]).
@@ -573,7 +581,11 @@ where
     F: FnMut(&SessionProbe<'_>),
 {
     let en = create_enumerator()?;
-    let device = default_device(&en, role)?;
+    let device = match unsafe { en.GetDefaultAudioEndpoint(role.dataflow(), eConsole) } {
+        Ok(d) => d,
+        Err(e) if role == Role::Capture && e.code() == HRESULT_ELEMENT_NOT_FOUND => return Ok(()),
+        Err(e) => return Err(fmt_err("GetDefaultAudioEndpoint", e)),
+    };
     let manager: IAudioSessionManager2 = unsafe { device.Activate(CLSCTX_ALL, None) }
         .map_err(|e| fmt_err("Activate(IAudioSessionManager2)", e))?;
     let enumerator = unsafe { manager.GetSessionEnumerator() }
@@ -1116,7 +1128,9 @@ fn restore_new_sessions(rules: &[VolumeRule], seen: &mut SeenSessions) -> Result
         // No default device in this direction (a machine with no microphone) is nothing to
         // look at, and not a reason to skip the other direction.
         if let Err(e) = looked {
-            problems.push(format!("{role:?}: {e}"));
+            if !(role == Role::Capture && is_element_not_found(&e)) {
+                problems.push(format!("{role:?}: {e}"));
+            }
         }
     }
     seen.end_sweep();
@@ -1127,31 +1141,93 @@ fn restore_new_sessions(rules: &[VolumeRule], seen: &mut SeenSessions) -> Result
     Ok(applied)
 }
 
+type FileStamp = (Option<SystemTime>, u64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok(), meta.len()))
+}
+
+/// Caches `(mtime, len)` of `audio-volumes.json` and the last loaded rules so the watcher
+/// skips JSON parsing, COM enumeration, and `OpenProcess` completely while idle (missing or
+/// empty rules file).
+struct RuleFileCache {
+    last_stamp: Option<Option<FileStamp>>,
+    rules: Vec<VolumeRule>,
+    loads: u64,
+}
+
+impl RuleFileCache {
+    fn new() -> Self {
+        Self {
+            last_stamp: None,
+            rules: Vec::new(),
+            loads: 0,
+        }
+    }
+
+    /// Returns `Ok(true)` when active rules exist and sessions should be checked, or `Ok(false)`
+    /// when the file is missing or its rules are empty (zero-work fast path).
+    fn poll(&mut self, state_path: &Path) -> Result<bool, String> {
+        let stamp = file_stamp(state_path);
+        if stamp.is_none() {
+            self.last_stamp = Some(None);
+            self.rules.clear();
+            return Ok(false);
+        }
+        if self.last_stamp == Some(stamp) {
+            return Ok(!self.rules.is_empty());
+        }
+        self.loads += 1;
+        match load_store(state_path) {
+            Ok(store) => {
+                self.rules = store.rules;
+                self.last_stamp = Some(stamp);
+                Ok(!self.rules.is_empty())
+            }
+            Err(e) => {
+                self.last_stamp = Some(stamp);
+                Err(e)
+            }
+        }
+    }
+
+    fn rules(&self) -> &[VolumeRule] {
+        &self.rules
+    }
+}
+
 static WATCHER: OnceLock<()> = OnceLock::new();
 
 /// Looks for sessions that have appeared since the last look, every [`WATCH_INTERVAL`], for the
-/// life of the process. The rules are read again each time, so one remembered after start-up
-/// applies to the next session of that app. Failures are printed when they change, not every
-/// two seconds.
-fn watch(state_path: PathBuf, mut seen: SeenSessions) {
+/// life of the process. The rules are read again only when the state file's metadata changes,
+/// and when no rules are configured the watcher skips JSON parsing, COM enumeration, and
+/// `OpenProcess` completely. Failures are printed when they change, not every two seconds.
+fn watch(state_path: PathBuf, mut seen: SeenSessions, mut cache: RuleFileCache) {
     if let Err(e) = init_com() {
         crate::diag::error(format!("audio: the volume watcher could not start COM: {e}"));
         return;
     }
-    let mut rules: Vec<VolumeRule> = Vec::new();
     let mut last_problem = String::new();
     loop {
         std::thread::sleep(WATCH_INTERVAL);
-        match load_store(&state_path) {
-            Ok(store) => rules = store.rules,
+        match cache.poll(&state_path) {
+            Ok(false) => {
+                last_problem.clear();
+                continue;
+            }
+            Ok(true) => {}
             Err(e) => {
                 if e != last_problem {
                     crate::diag::warn(format!("audio: saved volumes not read, keeping the last ones: {e}"));
                     last_problem = e;
                 }
+                if cache.rules().is_empty() {
+                    continue;
+                }
             }
         }
-        match restore_new_sessions(&rules, &mut seen) {
+        match restore_new_sessions(cache.rules(), &mut seen) {
             Ok(0) => last_problem.clear(),
             Ok(count) => {
                 last_problem.clear();
@@ -1186,13 +1262,18 @@ fn watch(state_path: PathBuf, mut seen: SeenSessions) {
 /// session could be adjusted, keeping the common partial-success case usable.
 pub fn apply_saved_volumes(state_path: &Path) -> Result<usize, String> {
     let mut seen = SeenSessions::new();
-    let first = load_store(state_path).and_then(|store| restore_new_sessions(&store.rules, &mut seen));
+    let mut cache = RuleFileCache::new();
+    let first = match cache.poll(state_path) {
+        Ok(false) => Ok(0),
+        Ok(true) => restore_new_sessions(cache.rules(), &mut seen),
+        Err(e) => Err(e),
+    };
 
     if WATCHER.set(()).is_ok() {
         let path = state_path.to_path_buf();
         let started = std::thread::Builder::new()
             .name("meerkat-audio-restore".into())
-            .spawn(move || watch(path, seen));
+            .spawn(move || watch(path, seen, cache));
         if let Err(e) = started {
             crate::diag::error(format!("audio: the volume watcher could not start: {e}"));
         }
@@ -1455,5 +1536,47 @@ mod tests {
         assert_eq!(reg.lookup(Role::Render, chrome_id), Some(chrome));
         assert_eq!(reg.lookup(Role::Render, spotify_id), Some(spotify));
         assert_eq!(reg.lookup(Role::Render, fallback_id), Some(fallback));
+    }
+
+    #[test]
+    fn idle_watcher_fast_path_skips_parsing_and_work_when_missing_or_empty() {
+        let dir = std::env::temp_dir().join(format!("meerkat-audio-idle-{}", std::process::id()));
+        let path = dir.join("audio-volumes.json");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut cache = RuleFileCache::new();
+        // Missing file -> returns Ok(false) without ever loading JSON.
+        assert_eq!(cache.poll(&path), Ok(false));
+        assert_eq!(cache.poll(&path), Ok(false));
+        assert_eq!(cache.loads, 0, "missing file must not trigger JSON loads");
+
+        // Empty rules file -> parses once, returns Ok(false); subsequent polls skip parsing too.
+        fs::write(&path, r#"{"version": 1, "rules": []}"#).unwrap();
+        assert_eq!(cache.poll(&path), Ok(false));
+        assert_eq!(cache.loads, 1);
+        assert_eq!(cache.poll(&path), Ok(false));
+        assert_eq!(cache.poll(&path), Ok(false));
+        assert_eq!(cache.loads, 1, "unchanged empty rules file must not be re-parsed");
+
+        // Adding a rule changes metadata -> reloads and signals active work.
+        remember_volume(&path, "chrome.exe", "", 0.4, false).unwrap();
+        assert_eq!(cache.poll(&path), Ok(true));
+        assert_eq!(cache.loads, 2);
+        assert_eq!(cache.rules().len(), 1);
+        // Unchanged non-empty file -> still signals active work without re-parsing JSON.
+        assert_eq!(cache.poll(&path), Ok(true));
+        assert_eq!(cache.loads, 2);
+
+        // Removing the file returns to zero-work idle state.
+        fs::remove_file(&path).unwrap();
+        assert_eq!(cache.poll(&path), Ok(false));
+        assert!(cache.rules().is_empty());
+
+        // Expected missing-microphone HRESULT is recognized cleanly.
+        assert!(is_element_not_found("GetDefaultAudioEndpoint: Element not found. (0x80070490)"));
+        assert!(!is_element_not_found("GetDefaultAudioEndpoint: Access denied. (0x80070005)"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

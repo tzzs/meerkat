@@ -149,17 +149,23 @@ impl Default for IoRates {
 
 impl IoRates {
     pub fn advance(&mut self, procs: &[ProcSample]) -> &HashMap<u32, (f64, f64)> {
-        let seconds = self.elapsed.elapsed().as_secs_f64().max(0.2);
+        let raw_seconds = self.elapsed.elapsed().as_secs_f64();
         self.elapsed = std::time::Instant::now();
+        let skip_rate = !raw_seconds.is_finite() || raw_seconds > 15.0;
+        let seconds = raw_seconds.max(0.2);
         let mut next = HashMap::with_capacity(procs.len());
         let mut fresh = HashMap::with_capacity(procs.len());
         for p in procs {
-            let rate = match self.previous.get(&p.pid) {
-                Some((pr, pw)) => (
-                    p.read_total.saturating_sub(*pr) as f64 / seconds,
-                    p.write_total.saturating_sub(*pw) as f64 / seconds,
-                ),
-                None => (0.0, 0.0),
+            let rate = if skip_rate {
+                (0.0, 0.0)
+            } else {
+                match self.previous.get(&p.pid) {
+                    Some((pr, pw)) => (
+                        p.read_total.saturating_sub(*pr) as f64 / seconds,
+                        p.write_total.saturating_sub(*pw) as f64 / seconds,
+                    ),
+                    None => (0.0, 0.0),
+                }
             };
             next.insert(p.pid, rate);
             fresh.insert(p.pid, (p.read_total, p.write_total));
@@ -169,6 +175,9 @@ impl IoRates {
         &self.current
     }
 }
+
+/// Cap on cached executable descriptions so multi-week uptime cannot grow memory unboundedly.
+const MAX_NAME_CACHE: usize = 2048;
 
 #[derive(Default)]
 pub struct NameCache {
@@ -181,6 +190,9 @@ impl NameCache {
             return known.clone();
         }
         let found = file_description(exe);
+        if self.descriptions.len() >= MAX_NAME_CACHE {
+            self.descriptions.clear();
+        }
         self.descriptions.insert(exe.to_string(), found.clone());
         found
     }
@@ -932,5 +944,18 @@ mod tests {
         block.extend("-Windows".encode_utf16());
         block.push(0);
         assert_eq!(version_string(&block, 25), "Bugly-Windows");
+    }
+
+    #[test]
+    fn name_cache_stays_bounded() {
+        let mut cache = NameCache::default();
+        for i in 0..(MAX_NAME_CACHE + 100) {
+            let _ = cache.describe(&format!(r"C:\nonexistent-meerkat-test\app-{i}.exe"));
+        }
+        assert!(
+            cache.descriptions.len() <= MAX_NAME_CACHE,
+            "cache grew to {} (cap {MAX_NAME_CACHE})",
+            cache.descriptions.len()
+        );
     }
 }

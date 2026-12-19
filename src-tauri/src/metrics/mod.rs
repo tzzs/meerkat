@@ -15,6 +15,7 @@ pub mod services;
 pub mod wins;
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sysinfo::{Components, CpuRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System};
@@ -89,7 +90,7 @@ pub struct Sampler {
     /// Which service runs in which process, so a service host is named for the service.
     services: services::ServiceDirectory,
     io: grouping::IoRates,
-    last_processes: Vec<grouping::ProcSample>,
+    last_processes: Arc<Vec<grouping::ProcSample>>,
     names: NameCache,
     previous_network: HashMap<String, (u64, u64)>,
     previous_disk: HashMap<String, (u64, u64)>,
@@ -157,7 +158,7 @@ impl Sampler {
             processes: ntproc::Processes::default(),
             services: services::ServiceDirectory::default(),
             io: grouping::IoRates::default(),
-            last_processes: Vec::new(),
+            last_processes: Arc::new(Vec::new()),
             names: NameCache::default(),
             previous_network: HashMap::new(),
             previous_disk: HashMap::new(),
@@ -186,7 +187,8 @@ impl Sampler {
 
     pub fn sample(&mut self) -> Snapshot {
         let started = Instant::now();
-        let elapsed = self.last_tick.elapsed().as_secs_f64().clamp(0.05, 60.0);
+        let raw_elapsed = self.last_tick.elapsed().as_secs_f64();
+        let rate_elapsed = effective_rate_elapsed(raw_elapsed);
         self.last_tick = Instant::now();
 
         self.system.refresh_cpu_usage();
@@ -196,8 +198,8 @@ impl Sampler {
             query.collect();
         }
 
-        let processes = grouping::collect(&mut self.processes);
-        self.last_processes = processes.clone();
+        let processes = Arc::new(grouping::collect(&mut self.processes));
+        self.last_processes = Arc::clone(&processes);
         let io = self.io.advance(&processes).clone();
         let windows_list = wins::toplevel_windows();
         let tcp = netinfo::collect();
@@ -218,8 +220,8 @@ impl Sampler {
 
         let mut cpu = self.cpu();
         let mut memory = self.memory();
-        let mut disk = self.disk(elapsed);
-        let mut network = self.network(elapsed, &tcp, &apps);
+        let mut disk = self.disk(rate_elapsed);
+        let mut network = self.network(rate_elapsed, &tcp, &apps);
         // The battery first: which power source the machine is on decides how eagerly the GPU
         // probe asks NVIDIA's driver for its sensors.
         let mut battery_metric = self.battery();
@@ -271,7 +273,7 @@ impl Sampler {
         temperature.history = self.trace("temp");
 
         let taken_at_ms = now_ms();
-        self.roll_day(taken_at_ms, elapsed, &disk, &network);
+        self.roll_day(taken_at_ms, rate_elapsed, &disk, &network);
         self.machine.uptime_seconds = System::uptime();
 
         Snapshot {
@@ -327,6 +329,11 @@ impl Sampler {
     /// carries them already grouped, and the detail view is the one place that un-groups them.
     pub fn processes(&self) -> &[grouping::ProcSample] {
         &self.last_processes
+    }
+
+    /// Zero-copy shared handle to the last tick's process table.
+    pub fn processes_arc(&self) -> Arc<Vec<grouping::ProcSample>> {
+        Arc::clone(&self.last_processes)
     }
 
     /// The running count for the day the last sample fell in.
@@ -412,7 +419,7 @@ impl Sampler {
         let paged_pool = self
             .pdh_value("paged_pool")
             .map(|v| v.max(0.0) as u64)
-            .unwrap_or_else(|| committed.saturating_sub(total));
+            .unwrap_or(0);
 
         MemoryMetric {
             total_bytes: total,
@@ -515,13 +522,8 @@ impl Sampler {
         // below, never here, so a driver binding cannot contribute its card's bytes twice.
         for (name, data) in self.networks.iter() {
             let (received, transmitted) = (data.total_received(), data.total_transmitted());
-            let (read_rate, write_rate) = match self.previous_network.get(name) {
-                Some((previous_rx, previous_tx)) => (
-                    received.saturating_sub(*previous_rx) as f64 / elapsed,
-                    transmitted.saturating_sub(*previous_tx) as f64 / elapsed,
-                ),
-                None => (0.0, 0.0),
-            };
+            let (read_rate, write_rate) =
+                rate_between(self.previous_network.get(name).copied(), (received, transmitted), elapsed);
             seen.insert(name.clone(), (received, transmitted));
             rows.push(AdapterRow {
                 name: name.clone(),
@@ -806,6 +808,20 @@ fn volume_keys(volumes: &[(String, String)]) -> Vec<String> {
             key
         })
         .collect()
+}
+
+/// Maximum tick gap over which cumulative counters are differentiated into rates.
+/// Longer gaps (typically waking from Windows sleep/hibernate) have counters that accumulated
+/// across the gap; returning `0.0` skips rate integration for that single wake tick while still
+/// advancing the baseline counters so the next tick resumes cleanly without a huge spike.
+const MAX_RATE_ELAPSED_SECS: f64 = 15.0;
+
+fn effective_rate_elapsed(raw_elapsed: f64) -> f64 {
+    if !raw_elapsed.is_finite() || raw_elapsed > MAX_RATE_ELAPSED_SECS {
+        0.0
+    } else {
+        raw_elapsed.clamp(0.05, MAX_RATE_ELAPSED_SECS)
+    }
 }
 
 /// Bytes per second between two readings of a cumulative counter pair `(read, written)`.
@@ -1518,5 +1534,28 @@ mod tests {
         assert_eq!(totals.write, 2_200);
         assert_eq!(totals.download, 3_300);
         assert_eq!(totals.upload, 4_400);
+    }
+
+    #[test]
+    fn sleep_wake_gap_skips_rate_integration_without_artificial_spike() {
+        assert_eq!(effective_rate_elapsed(1.0), 1.0);
+        assert_eq!(effective_rate_elapsed(15.0), 15.0);
+        assert_eq!(effective_rate_elapsed(0.01), 0.05);
+        assert_eq!(effective_rate_elapsed(15.1), 0.0);
+        assert_eq!(effective_rate_elapsed(3_600.0), 0.0);
+        assert_eq!(effective_rate_elapsed(f64::NAN), 0.0);
+
+        // Waking from sleep with 10 GiB accumulated across the gap must not produce a spike.
+        let wake_elapsed = effective_rate_elapsed(300.0);
+        assert_eq!(
+            rate_between(Some((0, 0)), (10 << 30, 5 << 30), wake_elapsed),
+            (0.0, 0.0)
+        );
+        // The next normal tick resumes normal rate computation.
+        let normal_elapsed = effective_rate_elapsed(2.0);
+        assert_eq!(
+            rate_between(Some((10 << 30, 5 << 30)), ((10 << 30) + 4_000, (5 << 30) + 1_000), normal_elapsed),
+            (2_000.0, 500.0)
+        );
     }
 }

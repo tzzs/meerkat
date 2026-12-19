@@ -1,0 +1,445 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import type {
+  AppInfo,
+  BluetoothDevice,
+  DailyTotal,
+  Settings,
+  Snapshot,
+  StartupSnapshot,
+} from "../lib/types";
+
+const mockIpc = vi.hoisted(() => ({
+  enabled: true,
+  snapshot: vi.fn<() => Promise<Snapshot | null>>(),
+  settingsGet: vi.fn<() => Promise<Settings | null>>(),
+  settingsSave: vi.fn(),
+  historySeries: vi.fn(),
+  historyRanking: vi.fn(),
+  appRanking: vi.fn(),
+  appRankingToday: vi.fn(),
+  appsAt: vi.fn(),
+  appSeries: vi.fn(),
+  systemEvents: vi.fn(),
+  dailyTotals: vi.fn<() => Promise<DailyTotal[]>>(),
+  bluetoothDevices: vi.fn<(force?: boolean) => Promise<BluetoothDevice[]>>(),
+  startupList: vi.fn(),
+  startupSetEnabled: vi.fn(),
+  startupDelete: vi.fn(),
+  startupRestore: vi.fn(),
+  startupReveal: vi.fn(),
+  appIcon: vi.fn(),
+  insights: vi.fn(),
+  runaway: vi.fn(),
+  storageMapScan: vi.fn(),
+  storageMapCancel: vi.fn(),
+  revealInExplorer: vi.fn(),
+}));
+
+vi.mock("../lib/ipc", () => ({
+  ipc: mockIpc,
+  listenMetrics: vi.fn(async () => () => {}),
+  listenEvent: vi.fn(async () => () => {}),
+  listenNavigate: vi.fn(async () => () => {}),
+}));
+
+import { StoreProvider, fallbackSettings } from "../lib/store";
+import { TooltipProvider } from "./ui/tooltip";
+import { DiskTab, NetworkTab } from "./tabs";
+import { HistoryTab } from "./history";
+import { BluetoothTab } from "./bluetooth";
+import { StartupManager } from "./tools";
+import { ShareCardButton } from "./share-card";
+
+function makeApp(overrides: Partial<AppInfo> = {}): AppInfo {
+  return {
+    key: "c:\\dev\\node.exe",
+    name: "Node Dev Server",
+    exePath: "C:\\dev\\node.exe",
+    kind: "app",
+    mainPid: 4242,
+    processCount: 1,
+    cpuPercent: 12,
+    memoryBytes: 256 * 1000 * 1000,
+    readBytesPerSecond: 1024,
+    writeBytesPerSecond: 2048,
+    readBytesTotal: 10_000_000,
+    writeBytesTotal: 20_000_000,
+    connections: 3,
+    listeningPorts: [3000],
+    oldestStartedAtMs: Date.now() - 3_600_000,
+    windows: [],
+    pids: [4242],
+    unmeasuredProcesses: 0,
+    services: [],
+    canQuit: true,
+    control: { efficiency: false, priority: null, muteAlerts: false, paused: false },
+    project: "E:\\workspaces\\Pulse",
+    ...overrides,
+  };
+}
+
+function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
+  const app = makeApp();
+  return {
+    takenAtMs: Date.now(),
+    machine: {
+      hostname: "TEST-PC",
+      osVersion: "Windows 11",
+      chipName: "Ryzen 9 7950X",
+      physicalCores: 16,
+      logicalCores: 32,
+      totalMemoryBytes: 32 * 1000 * 1000 * 1000,
+      uptimeSeconds: 7200,
+    },
+    cpu: {
+      totalPercent: 24,
+      userPercent: 18,
+      privilegedPercent: 6,
+      corePercents: [20, 28],
+      processorQueueLength: 1,
+      history: [20, 22, 24],
+    },
+    memory: {
+      totalBytes: 32 * 1000 * 1000 * 1000,
+      inUseBytes: 12 * 1000 * 1000 * 1000,
+      availableBytes: 20 * 1000 * 1000 * 1000,
+      cachedBytes: 4 * 1000 * 1000 * 1000,
+      committedBytes: 14 * 1000 * 1000 * 1000,
+      commitLimitBytes: 36 * 1000 * 1000 * 1000,
+      pagefileTotalBytes: 4 * 1000 * 1000 * 1000,
+      pagefileUsedBytes: 512 * 1000 * 1000,
+      pagedPoolBytes: 400 * 1000 * 1000,
+      nonpagedPoolBytes: 200 * 1000 * 1000,
+      pressurePercent: 38,
+      history: [36, 37, 38],
+    },
+    disk: {
+      readBytesPerSecond: 500_000,
+      writeBytesPerSecond: 1_200_000,
+      readBytesToday: 2_500_000_000,
+      writeBytesToday: 4_800_000_000,
+      volumes: [
+        {
+          id: "C:",
+          name: "System",
+          mountPoint: "C:\\",
+          fileSystem: "NTFS",
+          totalBytes: 1_000_000_000_000,
+          usedBytes: 400_000_000_000,
+          freeBytes: 600_000_000_000,
+          readBytesPerSecond: 500_000,
+          writeBytesPerSecond: 1_200_000,
+          isRemovable: false,
+          isNetwork: false,
+          isSolidState: true,
+        },
+      ],
+      historyRead: [100_000, 500_000],
+      historyWrite: [200_000, 1_200_000],
+      availability: "ok",
+    },
+    network: {
+      downloadBytesPerSecond: 2_000_000,
+      uploadBytesPerSecond: 400_000,
+      downloadBytesToday: 8_000_000_000,
+      uploadBytesToday: 1_500_000_000,
+      adapters: [
+        {
+          name: "Ethernet",
+          isUp: true,
+          linkSpeedBitsPerSecond: 1_000_000_000,
+          downloadBytesPerSecond: 2_000_000,
+          uploadBytesPerSecond: 400_000,
+          isLoopback: false,
+        },
+      ],
+      connections: 12,
+      historyDownload: [1_000_000, 2_000_000],
+      historyUpload: [200_000, 400_000],
+      listening: [{ port: 3000, address: "127.0.0.1", pid: app.mainPid, appKey: app.key }],
+    },
+    gpu: {
+      totalPercent: 15,
+      adapters: [],
+      perProcess: [],
+      availability: "ok",
+      history: [12, 15],
+    },
+    battery: {
+      hasBattery: false,
+      onAcPower: true,
+      chargePercent: null,
+      isCharging: false,
+      isCritical: false,
+      remainingSeconds: null,
+      powerWatts: null,
+      designCapacityWh: null,
+      fullChargeCapacityWh: null,
+      healthPercent: null,
+      cycleCount: null,
+      source: "unavailable",
+      history: [],
+      capacityHistory: [],
+    },
+    temperature: {
+      cpuCelsius: 52,
+      gpuCelsius: 48,
+      hottest: 52,
+      sensors: [],
+      availability: "ok",
+      history: [50, 52],
+    },
+    apps: [app],
+    processCount: 1,
+    samplerCostMicroseconds: 1200,
+    ...overrides,
+  };
+}
+
+function makeSettings(overrides: Partial<Settings> = {}): Settings {
+  return {
+    ...fallbackSettings,
+    language: "en",
+    theme: "dark",
+    ...overrides,
+  };
+}
+
+function renderWithProviders(ui: ReactNode) {
+  return render(
+    <TooltipProvider>
+      <StoreProvider>{ui}</StoreProvider>
+    </TooltipProvider>,
+  );
+}
+
+beforeAll(() => {
+  if (typeof globalThis.ResizeObserver === "undefined") {
+    class MockResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+  }
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  const now = Date.now();
+  const totals: DailyTotal[] = Array.from({ length: 10 }, (_, i) => ({
+    dayStartMs: now - (9 - i) * 86_400_000,
+    readBytes: 1_000_000_000,
+    writeBytes: 2_000_000_000,
+    downloadBytes: 3_000_000_000,
+    uploadBytes: 500_000_000,
+  }));
+
+  mockIpc.snapshot.mockResolvedValue(makeSnapshot());
+  mockIpc.settingsGet.mockResolvedValue(makeSettings());
+  mockIpc.historySeries.mockResolvedValue({ metric: "cpu", bucketSeconds: 60, rangeSeconds: 3600, points: [] });
+  mockIpc.historyRanking.mockResolvedValue([]);
+  mockIpc.appRanking.mockResolvedValue([]);
+  mockIpc.appRankingToday.mockResolvedValue([]);
+  mockIpc.appsAt.mockResolvedValue([]);
+  mockIpc.appSeries.mockResolvedValue([]);
+  mockIpc.systemEvents.mockResolvedValue([]);
+  mockIpc.dailyTotals.mockResolvedValue(totals);
+  mockIpc.bluetoothDevices.mockResolvedValue([]);
+  mockIpc.appIcon.mockResolvedValue({ status: "unsupported" });
+  mockIpc.insights.mockResolvedValue([]);
+  mockIpc.runaway.mockResolvedValue([]);
+  mockIpc.startupList.mockResolvedValue({
+    ok: true,
+    value: { items: [], backups: [], warnings: [] } satisfies StartupSnapshot,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("Tabs and Tools component integration", () => {
+  it("DiskTab renders TotalsCard (today) and NetworkTab renders PortsCard and TotalsCard (7d/30d)", async () => {
+    const diskView = renderWithProviders(<DiskTab />);
+
+    const diskTotalsHeading = await screen.findByRole("heading", { name: "Data read and written" });
+    const diskTotalsCard = diskTotalsHeading.closest("section");
+    expect(diskTotalsCard).toBeTruthy();
+    expect(within(diskTotalsCard!).getByText("Today")).toBeTruthy();
+    expect(within(diskTotalsCard!).getByText("Last 7 days")).toBeTruthy();
+    expect(within(diskTotalsCard!).getByText("Last 30 days")).toBeTruthy();
+
+    diskView.unmount();
+
+    renderWithProviders(<NetworkTab />);
+
+    const portsHeading = await screen.findByRole("heading", { name: "Listening ports" });
+    const portsCard = portsHeading.closest("section");
+    expect(portsCard).toBeTruthy();
+    expect(within(portsCard!).getByText("3000")).toBeTruthy();
+    expect(within(portsCard!).getByText("Node Dev Server")).toBeTruthy();
+
+    const netTotalsHeading = screen.getByRole("heading", { name: "Data transferred" });
+    const netTotalsCard = netTotalsHeading.closest("section");
+    expect(netTotalsCard).toBeTruthy();
+    expect(within(netTotalsCard!).getByText("Today")).toBeTruthy();
+    expect(within(netTotalsCard!).getByText("Last 7 days")).toBeTruthy();
+    expect(within(netTotalsCard!).getByText("Last 30 days")).toBeTruthy();
+  });
+
+  it("HistoryTab renders cards in the exact order specified by settings.window.tabs", async () => {
+    const reordered = makeSettings({
+      window: {
+        tabs: fallbackSettings.window.tabs.map((tab) =>
+          tab.id === "history"
+            ? {
+                ...tab,
+                sections: [
+                  { id: "events", visible: true },
+                  { id: "timeline", visible: true },
+                  { id: "ranking", visible: true },
+                ],
+              }
+            : tab,
+        ),
+      },
+    });
+    mockIpc.settingsGet.mockResolvedValue(reordered);
+
+    renderWithProviders(<HistoryTab />);
+
+    const eventsHeading = await screen.findByRole("heading", { name: "System events" });
+    const timelineHeading = await screen.findByRole("heading", { name: "What this machine has been doing" });
+
+    await waitFor(() => {
+      const relation = eventsHeading.compareDocumentPosition(timelineHeading);
+      expect(relation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+  });
+
+  it("BluetoothTab shows loading copy while pending and renders Refresh button + devices once resolved", async () => {
+    let resolveDevices!: (devices: BluetoothDevice[]) => void;
+    mockIpc.bluetoothDevices.mockImplementation(
+      () =>
+        new Promise<BluetoothDevice[]>((resolve) => {
+          resolveDevices = resolve;
+        }),
+    );
+
+    renderWithProviders(<BluetoothTab />);
+
+    expect(screen.getByText("Reading the devices…")).toBeTruthy();
+    const refreshButton = screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement;
+    expect(refreshButton.disabled).toBe(true);
+
+    resolveDevices([
+      {
+        id: "bt-1",
+        name: "MX Master 3S",
+        kind: "le",
+        connected: true,
+        battery: { state: "percent", percent: 82 },
+      },
+      {
+        id: "bt-2",
+        name: "WH-1000XM5",
+        kind: "classic",
+        connected: true,
+        battery: { state: "noService" },
+      },
+    ]);
+
+    expect(await screen.findByText("MX Master 3S")).toBeTruthy();
+    expect(screen.getByText("82%")).toBeTruthy();
+    expect(screen.getByText("WH-1000XM5")).toBeTruthy();
+    expect(screen.queryByText("Reading the devices…")).toBeNull();
+    expect(refreshButton.disabled).toBe(false);
+  });
+
+  it("StartupManager renders Radix Select comboboxes with 0 native select elements", async () => {
+    const startupSnapshot: StartupSnapshot = {
+      items: [
+        {
+          id: "run:meerkat",
+          revision: "rev-1",
+          name: "Meerkat",
+          command: "C:\\Program Files\\Meerkat\\meerkat.exe",
+          arguments: "--tray",
+          source: "userRun",
+          location: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+          enabled: true,
+          modifiedAtMs: Date.now() - 60_000,
+          modifiedTimeKind: "registryKey",
+          filePath: "C:\\Program Files\\Meerkat\\meerkat.exe",
+          revealPath: "C:\\Program Files\\Meerkat\\meerkat.exe",
+          risks: [],
+          canToggle: true,
+          canDelete: true,
+          protected: false,
+        },
+      ],
+      backups: [],
+      warnings: [],
+    };
+    mockIpc.startupList.mockResolvedValue({ ok: true, value: startupSnapshot });
+
+    const { container } = renderWithProviders(<StartupManager onBack={() => {}} />);
+
+    expect(await screen.findByText("Meerkat")).toBeTruthy();
+    expect(container.querySelectorAll("select")).toHaveLength(0);
+    expect(screen.getAllByRole("combobox")).toHaveLength(2);
+  });
+
+  it("ShareCardButton mounts and renders its canvas cleanly", async () => {
+    const fillRect = vi.fn();
+    const fillText = vi.fn();
+    const fill = vi.fn();
+    const beginPath = vi.fn();
+    const moveTo = vi.fn();
+    const arcTo = vi.fn();
+    const closePath = vi.fn();
+    const measureText = vi.fn((text: string) => ({ width: text.length * 10 }));
+
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+      type: string,
+    ) {
+      if (type !== "2d") return null;
+      return {
+        canvas: this,
+        fillStyle: "",
+        font: "",
+        textBaseline: "alphabetic",
+        fillRect,
+        fillText,
+        fill,
+        beginPath,
+        moveTo,
+        arcTo,
+        closePath,
+        measureText,
+      } as unknown as CanvasRenderingContext2D;
+    });
+
+    renderWithProviders(<ShareCardButton />);
+
+    const canvas = screen.getByRole("img", {
+      name: "A card of this machine’s current CPU, memory, disk and network figures",
+    }) as HTMLCanvasElement;
+    const saveButton = screen.getByRole("button", { name: "Save share card" }) as HTMLButtonElement;
+
+    await waitFor(() => {
+      expect(saveButton.disabled).toBe(false);
+    });
+
+    expect(canvas.width).toBe(1200);
+    expect(canvas.height).toBe(630);
+    expect(fillRect).toHaveBeenCalledWith(0, 0, 1200, 630);
+    expect(fillText).toHaveBeenCalledWith("Meerkat", 64, 128);
+  });
+});
