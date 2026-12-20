@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-portable/
 src-tauri/target/
+src-tauri/consent/target/
 src-tauri/gen/schemas/
 *.log
 .DS_Store

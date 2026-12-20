@@ -7,7 +7,11 @@ license = "MIT"
 edition = "2021"
 rust-version = "1.85"
 
+[features]
+machine-consent = []
+
 [dependencies]
+meerkat-startup-consent = { path = "consent", features = ["launcher"] }
 tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 # Toasts are sent straight to WinRT under Meerkat's own AppUserModelID (src/toast.rs). The
 # notification plugin only knew that ID outside target/debug and target/release and headed

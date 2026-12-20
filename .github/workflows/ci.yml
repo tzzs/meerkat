@@ -31,3 +31,7 @@ jobs:
       - run: pnpm check:css
       - run: cargo test
         working-directory: src-tauri
+      - run: cargo test --manifest-path src-tauri/consent/Cargo.toml --locked
+      - run: cargo test --manifest-path src-tauri/consent/Cargo.toml --locked --features launcher
+      - run: cargo build --manifest-path src-tauri/consent/Cargo.toml --locked --release --target-dir src-tauri/target/consent
+      - run: cargo check --manifest-path src-tauri/Cargo.toml --locked --features machine-consent

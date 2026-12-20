@@ -34,6 +34,10 @@ pub enum StartupSource {
 }
 
 impl StartupSource {
+    fn machine_run(self) -> bool {
+        matches!(self, Self::MachineRun64 | Self::MachineRun32)
+    }
+
     fn registry(self) -> bool {
         matches!(self, Self::UserRun | Self::MachineRun64 | Self::MachineRun32)
     }
@@ -105,6 +109,8 @@ pub struct StartupItem {
     pub reveal_path: Option<String>,
     pub risks: Vec<StartupRisk>,
     pub can_toggle: bool,
+    #[serde(default)]
+    pub requires_elevation: bool,
     pub access_denied: bool,
     pub can_delete: bool,
     pub protected: bool,
@@ -197,6 +203,24 @@ struct Observation {
     native: NativeEntry,
 }
 
+use meerkat_startup_consent as consent;
+
+#[cfg(feature = "machine-consent")]
+const PINNED_WORKER: &[u8] = include_bytes!("../target/consent/release/meerkat-startup-consent.exe");
+#[cfg(not(feature = "machine-consent"))]
+const PINNED_WORKER: &[u8] = &[];
+
+fn machine_request(entry: &Observation) -> Option<consent::Request> {
+    let item = &entry.item;
+    if PINNED_WORKER.is_empty() || item.protected || !item.source.machine_run() || !item.can_toggle
+        || item.risks.iter().any(|risk| *risk != StartupRisk::AffectsAllUsers)
+        || !matches!(entry.native, NativeEntry::Registry { exists: true, .. }) {
+        return None;
+    }
+    consent::launcher::prepare(&item.name, item.source == StartupSource::MachineRun32,
+        item.command.as_deref()?, item.enabled, PINNED_WORKER)
+}
+
 pub struct Store {
     dir: PathBuf,
     records: Vec<BackupRecord>,
@@ -254,6 +278,15 @@ impl Store {
                 continue;
             }
             if item.protected { continue; }
+            if item.source.machine_run() {
+                let request = machine_request(entry);
+                let item = &mut entry.item;
+                item.can_delete = false;
+                item.can_toggle = request.is_some();
+                item.requires_elevation = request.is_some();
+                if let Some(request) = request { item.revision = request.revision(); }
+                continue;
+            }
             let run_denied = item.source.registry() && open_registry(item.source, true).is_err();
             let approved = matches!(entry.native,
                 NativeEntry::Registry { approved_disabled: true, .. } |
@@ -277,8 +310,21 @@ impl Store {
         Ok(StartupSnapshot { items: observations.into_iter().map(|entry| entry.item).collect(), backups, warnings })
     }
 
-    pub fn set_enabled(&mut self, id: &str, enabled: bool, expected_revision: &str) -> Result<(), StartupErrorCode> {
+    fn set_enabled(&mut self, id: &str, enabled: bool, expected_revision: &str) -> Result<Option<consent::Request>, StartupErrorCode> {
         let observation = self.observation(id, expected_revision)?;
+        if observation.item.source.machine_run() {
+            let item = &observation.item;
+            if !item.can_toggle || !item.requires_elevation || enabled == item.enabled {
+                return Err(StartupErrorCode::Protected);
+            }
+            return machine_request(&observation).filter(|request| request.revision() == expected_revision)
+                .map(Some).ok_or(StartupErrorCode::Changed);
+        }
+        self.set_user_enabled(observation, id, enabled)?;
+        Ok(None)
+    }
+
+    fn set_user_enabled(&mut self, observation: Observation, id: &str, enabled: bool) -> Result<(), StartupErrorCode> {
         if observation.item.enabled == enabled {
             return Ok(());
         }
@@ -387,6 +433,9 @@ impl Store {
         if self.records[index].backup.restored {
             return Ok(());
         }
+        if self.records[index].backup.source.machine_run() || self.records[index].backup.source == StartupSource::CommonStartupFolder {
+            return Err(StartupErrorCode::Protected);
+        }
         match self.records[index].payload.clone() {
             BackupPayload::Registry(payload) => {
                 let source = self.records[index].backup.source;
@@ -448,7 +497,7 @@ impl Store {
         if self.backup_error {
             return Err(StartupErrorCode::BackupUnavailable);
         }
-        if item.protected {
+        if item.protected || item.source.machine_run() || item.source == StartupSource::CommonStartupFolder {
             return Err(StartupErrorCode::Protected);
         }
         if item.access_denied && !item.can_delete { return Err(StartupErrorCode::AccessDenied); }
@@ -624,6 +673,7 @@ fn registry_item_with_state(
         reveal_path: None,
         risks,
         can_toggle: true,
+        requires_elevation: false,
         access_denied: false,
         can_delete: true,
         protected,
@@ -692,6 +742,7 @@ fn folder_item_with_state(
         reveal_path: Some(path.to_string_lossy().into_owned()),
         risks,
         can_toggle: true,
+        requires_elevation: false,
         access_denied: false,
         can_delete: true,
         protected,
@@ -731,6 +782,7 @@ fn unsupported_file_item(source: StartupSource, path: &Path) -> Observation {
         reveal_path: Some(path.to_string_lossy().into_owned()),
         risks,
         can_toggle: false,
+        requires_elevation: false,
         access_denied: false,
         can_delete: false,
         protected: false,
@@ -837,6 +889,7 @@ impl Drop for RegKey {
 }
 
 fn open_registry(source: StartupSource, write: bool) -> Result<RegKey, StartupErrorCode> {
+    if write && (source.machine_run() || source == StartupSource::CommonStartupFolder) { return Err(StartupErrorCode::Protected); }
     let (root, view): (HKEY, Option<windows::Win32::System::Registry::REG_SAM_FLAGS>) = match source {
         StartupSource::UserRun => (HKEY_CURRENT_USER, None),
         StartupSource::MachineRun64 => (HKEY_LOCAL_MACHINE, Some(KEY_WOW64_64KEY)),
@@ -858,6 +911,7 @@ fn open_registry(source: StartupSource, write: bool) -> Result<RegKey, StartupEr
 }
 
 fn open_startup_approved(source: StartupSource, write: bool) -> Result<RegKey, StartupErrorCode> {
+    if write && (source.machine_run() || source == StartupSource::CommonStartupFolder) { return Err(StartupErrorCode::Protected); }
     let (root, view, subkey_str): (HKEY, Option<windows::Win32::System::Registry::REG_SAM_FLAGS>, &str) = match source {
         StartupSource::UserRun => (HKEY_CURRENT_USER, None, STARTUP_APPROVED_RUN),
         StartupSource::MachineRun64 => (HKEY_LOCAL_MACHINE, Some(KEY_WOW64_64KEY), STARTUP_APPROVED_RUN),
@@ -1288,14 +1342,30 @@ pub fn startup_list(state: tauri::State<'_, crate::ipc::AppState>) -> Result<Sta
     state.startup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).list()
 }
 
-#[tauri::command(async)]
-pub fn startup_set_enabled(
+#[tauri::command]
+pub async fn startup_set_enabled(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, crate::ipc::AppState>,
     id: String,
     enabled: bool,
     revision: String,
 ) -> Result<(), StartupErrorCode> {
-    state.startup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).set_enabled(&id, enabled, &revision)
+    if window.label() != "main" || !window.is_focused().unwrap_or(false) {
+        return Err(StartupErrorCode::Protected);
+    }
+    let request = state.startup.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        .set_enabled(&id, enabled, &revision)?;
+    let Some(request) = request else { return Ok(()) };
+    if !window.is_focused().unwrap_or(false) { return Err(StartupErrorCode::Protected); }
+    // Never hold the store lock or an async runtime worker during native consent.
+    tauri::async_runtime::spawn_blocking(move || {
+        request.launch(enabled, PINNED_WORKER)
+    }).await.map_err(|_| StartupErrorCode::Unavailable)?.map_err(|error| match error {
+        consent::Error::Cancelled => StartupErrorCode::Cancelled,
+        consent::Error::Changed => StartupErrorCode::Changed,
+        consent::Error::Denied => StartupErrorCode::AccessDenied,
+        consent::Error::Unknown => StartupErrorCode::Unavailable,
+    })
 }
 
 #[tauri::command(async)]
@@ -1321,6 +1391,22 @@ mod tests {
         let path = std::env::temp_dir().join(format!("meerkat-startup-{label}-{}-{}", std::process::id(), NEXT_BACKUP.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn no_direct_machine_write_or_approval_fallback() {
+        for source in [StartupSource::MachineRun32, StartupSource::MachineRun64, StartupSource::CommonStartupFolder] {
+            // The write guard precedes any native key open.
+            assert!(matches!(open_registry(source,true), Err(StartupErrorCode::Protected)));
+            assert!(matches!(open_startup_approved(source,true), Err(StartupErrorCode::Protected)));
+        }
+        let mut fake = registry_item_with_state(StartupSource::MachineRun64, "Fixture".into(), RegistryValueKind::Sz,
+            "fixture.exe".into(), None, Path::new("meerkat.exe"), true, false);
+        fake.item.protected = true;
+        assert!(machine_request(&fake).is_none());
+        fake.item.protected = false;
+        if let NativeEntry::Registry {exists, ..} = &mut fake.native { *exists=false; }
+        assert!(machine_request(&fake).is_none());
     }
 
     #[test]

@@ -2094,6 +2094,7 @@ version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "image",
+ "meerkat-startup-consent",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2104,6 +2105,14 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-winrt-notification",
  "windows",
+]
+
+[[package]]
+name = "meerkat-startup-consent"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
