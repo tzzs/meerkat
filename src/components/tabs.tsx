@@ -510,6 +510,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
           topApps: (
             <Card title={t("overview.topApps")}>
               <AppTable
+                mode="overview"
                 apps={apps}
                 metric={metric}
                 onMetricChange={setMetric}
@@ -575,7 +576,6 @@ export function CpuTab({ search }: { search?: string }) {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "cpu");
   const [range, setRange] = useTabState("cpu", "range", 3600);
-  const [metric, setMetric] = useTabState<AppMetric>("cpu", "metric", "cpu");
   const apps = useApps();
   const averages = useCpuAverage(snapshot?.apps ?? NO_APPS);
   if (!snapshot) return <Missing />;
@@ -640,8 +640,8 @@ export function CpuTab({ search }: { search?: string }) {
             <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "cpu", tone: TONE.cpu }]} />
           ),
           apps: (
-            <Card title={t("overview.topApps")}>
-              <AppTable apps={apps} metric={metric} onMetricChange={setMetric} units={units} t={t} seedQuery={search} />
+            <Card title={t("section.cpu.apps")}>
+              <AppTable mode="cpu" apps={apps} units={units} t={t} seedQuery={search} />
             </Card>
           ),
         }}
@@ -654,7 +654,6 @@ export function MemoryTab({ search }: { search?: string }) {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "memory");
   const [range, setRange] = useTabState("memory", "range", 3600);
-  const [metric, setMetric] = useTabState<AppMetric>("memory", "metric", "memory");
   const apps = useApps();
   if (!snapshot) return <Missing />;
   const m = snapshot.memory;
@@ -671,7 +670,7 @@ export function MemoryTab({ search }: { search?: string }) {
   return (
     <div className="stack">
       <div className="hero-row">
-        <Card className="hero" tone={TONE.memory} title={t("memory.title")}>
+        <Card className="hero" tone={TONE.memory} title={t("memory.system")}>
           <div className="hero-figure">
             <Tween className="huge num" value={m.inUseBytes} format={(n) => formatBytes(n, units)} />
             <span className="faint">{t("label.ofTotal", { total: formatBytes(m.totalBytes, units) })}</span>
@@ -695,25 +694,6 @@ export function MemoryTab({ search }: { search?: string }) {
         </Card>
       </div>
 
-      <Card title={t("memoryMap.title")} tone={TONE.memory}>
-        <AppTreemap
-          apps={snapshot.apps}
-          valueOf={(app) => app.memoryBytes}
-          label={t("memoryMap.title")}
-          tone={TONE.memory}
-          format={(value) => formatBytes(value, units)}
-          caption={(mapped) =>
-            t("memoryMap.help", {
-              mapped: formatBytes(mapped, units),
-              inUse: formatBytes(m.inUseBytes, units),
-            })
-          }
-          levelCaption={(count, mapped) =>
-            t("memoryMap.levelHelp", { count, value: formatBytes(mapped, units) })
-          }
-        />
-      </Card>
-
       <Sections
         order={order}
         parts={{
@@ -734,15 +714,13 @@ export function MemoryTab({ search }: { search?: string }) {
             <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "memory", tone: TONE.memory }]} />
           ),
           apps: (
-            <Card title={t("overview.topApps")}>
-              <AppTable
-                apps={apps}
-                metric={metric}
-                onMetricChange={setMetric}
-                units={units}
-                t={t}
-                seedQuery={search}
-              />
+            <Card title={t("section.memory.apps")}>
+              <p className="hint faint mb-3">
+                {t("memory.workingSets", {
+                  total: formatBytes(apps.reduce((sum, app) => sum + app.memoryBytes, 0), units),
+                })}
+              </p>
+              <AppTable mode="memory" apps={apps} units={units} t={t} seedQuery={search} />
             </Card>
           ),
         }}
@@ -864,7 +842,6 @@ export function DiskTab({ search }: { search?: string }) {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "disk");
   const [range, setRange] = useTabState("disk", "range", 3600);
-  const [metric, setMetric] = useTabState<AppMetric>("disk", "metric", "disk");
   const apps = useApps();
   if (!snapshot) return <Missing />;
   const d = snapshot.disk;
@@ -929,8 +906,8 @@ export function DiskTab({ search }: { search?: string }) {
             />
           ),
           apps: (
-            <Card title={t("overview.topApps")}>
-              <AppTable apps={apps} metric={metric} onMetricChange={setMetric} units={units} t={t} seedQuery={search} />
+            <Card title={t("section.disk.apps")}>
+              <AppTable mode="disk" apps={apps} units={units} t={t} seedQuery={search} />
             </Card>
           ),
         }}
@@ -943,7 +920,6 @@ export function NetworkTab({ search }: { search?: string }) {
   const { snapshot, settings, units, t } = useStore();
   const order = visibleSections(settings, "network");
   const [range, setRange] = useTabState("network", "range", 3600);
-  const [metric, setMetric] = useTabState<AppMetric>("network", "metric", "connections");
   const apps = useApps();
   if (!snapshot) return <Missing />;
   const n = snapshot.network;
@@ -1035,8 +1011,8 @@ export function NetworkTab({ search }: { search?: string }) {
           ),
           ports: <PortsCard />,
           connections: (
-            <Card title={t("overview.topApps")} right={<p className="hint faint">{t("network.perAppHelp")}</p>}>
-              <AppTable apps={apps} metric={metric} onMetricChange={setMetric} units={units} t={t} seedQuery={search} />
+            <Card title={t("section.network.connections")} right={<p className="hint faint">{t("network.perAppHelp")}</p>}>
+              <AppTable mode="network" apps={apps} units={units} t={t} seedQuery={search} />
             </Card>
           ),
         }}
@@ -1373,7 +1349,7 @@ function GpuAppsCard({ rows, search }: { rows: GpuAppRow[]; search?: string }) {
     : rows;
   const peak = Math.max(1, ...visibleRows.map((row) => row.percent));
   return (
-    <Card title={t("overview.topApps")}>
+    <Card title={t("section.gpu.apps")}>
       <div className="rows">
         {visibleRows.slice(0, 12).map((row) => {
           const open = () => {

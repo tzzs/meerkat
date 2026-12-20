@@ -723,6 +723,27 @@
 
 /* ---------- app table ---------- */
 
+.app-table:not([data-mode="overview"]) {
+  container-type: inline-size;
+}
+.app-table:not([data-mode="overview"]) .table-tools {
+  flex-wrap: wrap;
+}
+.app-table:not([data-mode="overview"]) .find {
+  min-width: 0;
+  max-width: 100%;
+}
+@container (max-width: 420px) {
+  .app-table .row {
+    grid-template-columns: 24px minmax(0, 1fr) auto 22px;
+    gap: var(--sp-1);
+    padding-inline: 0;
+  }
+  .app-table .row-meter {
+    grid-column: 2 / 4;
+    grid-row: 2;
+  }
+}
 .table-tools {
   display: flex;
   align-items: center;

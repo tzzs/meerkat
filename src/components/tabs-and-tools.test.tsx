@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type {
   AppInfo,
@@ -10,6 +10,15 @@ import type {
   Snapshot,
   StartupSnapshot,
 } from "../lib/types";
+
+// happy-dom has no layout viewport. Render the requested rows in order.
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getTotalSize: () => count * 47,
+    getVirtualItems: () => Array.from({ length: Math.min(12, count) }, (_, index) => ({ index, start: index * 47 })),
+    measureElement: () => {},
+  }),
+}));
 
 const mockIpc = vi.hoisted(() => ({
   enabled: true,
@@ -47,7 +56,7 @@ vi.mock("../lib/ipc", () => ({
 
 import { StoreProvider, fallbackSettings } from "../lib/store";
 import { TooltipProvider } from "./ui/tooltip";
-import { DiskTab, NetworkTab } from "./tabs";
+import { CpuTab, MemoryTab, OverviewTab, DiskTab, NetworkTab } from "./tabs";
 import { HistoryTab } from "./history";
 import { BluetoothTab } from "./bluetooth";
 import { StartupManager } from "./tools";
@@ -261,6 +270,70 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("Page rankings", () => {
+  it("keeps sorting and units tied to the page across switches and searches", async () => {
+    const apps = [
+      makeApp({ key: "a", name: "Alpha", cpuPercent: 80 }),
+      makeApp({ key: "b", name: "Beta", memoryBytes: 4_330_000_000 }),
+      makeApp({ key: "c", name: "Gamma", writeBytesPerSecond: 8_000_000, readBytesPerSecond: 1_000_000 }),
+      makeApp({ key: "d", name: "Delta", connections: 42 }),
+    ];
+    mockIpc.snapshot.mockResolvedValue(makeSnapshot({ apps }));
+    mockIpc.settingsGet.mockResolvedValue(makeSettings({ cpuScale: "perCore" }));
+    const view = (tab: ReactNode) => <TooltipProvider><StoreProvider>{tab}</StoreProvider></TooltipProvider>;
+    const { container, rerender } = render(view(<OverviewTab onOpenTab={() => {}} />));
+    const table = () => container.querySelector<HTMLElement>(".app-table")!;
+    await waitFor(() => expect(table()?.querySelectorAll("button[data-state]").length).toBe(4));
+    fireEvent.click(table().querySelectorAll("button[data-state]")[2]);
+    expect(table().querySelector(".row-name")?.textContent).toBe("Gamma");
+    for (const [Tab, name, value] of [
+      [MemoryTab, "Beta", "4.33 GB"],
+      [NetworkTab, "Delta", "42"],
+      [DiskTab, "Gamma", "9.00 MB/s"],
+      [CpuTab, "Alpha", "80%"],
+      [MemoryTab, "Beta", "4.33 GB"],
+    ] as const) {
+      rerender(view(<Tab />));
+      expect(table().querySelector("[role=group]")).toBeNull();
+      expect(table().querySelector(".row-name")?.textContent).toBe(name);
+      expect(table().querySelector(".row-value")?.textContent?.replace(/\s/g, " ")).toBe(value);
+      fireEvent.change(within(table()).getByRole("textbox"), { target: { value: "alpha" } });
+      expect(table().querySelectorAll(".row-name")).toHaveLength(1);
+      expect(table().querySelector(".row-name")?.textContent).toBe("Alpha");
+    }
+  });
+
+  it("keeps the largest working set visible even when the 244 smaller apps total 10.2 GB", async () => {
+    const sizes = [4330, 2240, 1840, 1800, 1700, 1650, 1550, 1490];
+    const apps = sizes.map((size, i) => makeApp({ key: String(i), name: "Top " + i, memoryBytes: size * 1e6 }));
+    for (let i = 0; i < 244; i++) {
+      apps.unshift(makeApp({ key: "tail" + i, name: "Tail " + i, memoryBytes: (i < 196 ? 42 : 41) * 1e6 }));
+    }
+    const snapshot = makeSnapshot({ apps });
+    snapshot.memory.inUseBytes = 21.1e9;
+    mockIpc.snapshot.mockResolvedValue(snapshot);
+    const { container } = renderWithProviders(<MemoryTab />);
+    const more = await screen.findByRole("button", { name: "Show 244 more apps" });
+    const rows = () => container.querySelectorAll(".row-name");
+    expect(rows()).toHaveLength(8);
+    expect(rows()[0].textContent).toBe("Top 0");
+    expect(screen.getByText(/App working sets total 26.8 GB/)).toBeTruthy();
+    more.focus();
+    fireEvent.click(more);
+    expect(document.activeElement).toBe(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(rows()[8].textContent).toBe("Tail 195");
+    const search = screen.getByRole("textbox");
+    fireEvent.change(search, { target: { value: "Tail 19" } });
+    expect(rows()[0].textContent).toBe("Tail 195");
+    fireEvent.change(search, { target: { value: "absent" } });
+    expect(rows()).toHaveLength(0);
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show top 8 only" }));
+    expect(rows()).toHaveLength(8);
+  });
 });
 
 describe("Tabs and Tools component integration", () => {
