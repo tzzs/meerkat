@@ -1,0 +1,10 @@
+{
+  "build": {
+    "features": ["machine-consent"],
+    "beforeBuildCommand": "pnpm build && cargo build --manifest-path src-tauri/consent/Cargo.toml --locked --release --target-dir src-tauri/target/consent"
+  },
+  "bundle": {
+    "windows": { "nsis": { "installMode": "perMachine" } },
+    "resources": { "target/consent/release/meerkat-startup-consent.exe": "meerkat-startup-consent.exe" }
+  }
+}
