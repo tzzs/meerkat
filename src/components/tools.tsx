@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Bluetooth, FolderOpen, Gauge, RefreshCw, RotateCcw, Search, ShieldCheck, Trash2, Volume2 } from "lucide-react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, Bluetooth, FolderOpen, Gauge, RefreshCw, RotateCcw, Search, Shield, ShieldCheck, Trash2, Volume2 } from "lucide-react";
 import { ipc, listenEvent } from "../lib/ipc";
 import { subscribe } from "../lib/subscribe";
 import {
@@ -21,7 +21,6 @@ import { Badge } from "./ui/badge";
 import { Card, Pill } from "./ui";
 import { Dialog, DialogActions, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import { Hint } from "./ui/tooltip";
 
 type ToolId = "sound" | "bluetooth" | "perf" | "startup";
 
@@ -53,6 +52,7 @@ export function ToolsTab({ onOpenTool }: { onOpenTool: (tool: ToolId) => void })
             key={tool.id}
             type="button"
             className="tool-card"
+            data-tool={tool.id}
             aria-label={t("tools.open", { name: t(tool.name) })}
             onClick={() => onOpenTool(tool.id)}
           >
@@ -78,11 +78,6 @@ function warningText(t: (key: Key, params?: Record<string, string | number>) => 
 function dateTime(ms: number | null, locale: string): string {
   if (ms === null) return "—";
   return new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(ms);
-}
-
-function dateTimeShort(ms: number | null, locale: string): string {
-  if (ms === null) return "—";
-  return new Intl.DateTimeFormat(locale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(ms);
 }
 
 function StartupSwitch({
@@ -116,7 +111,8 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
   const [snapshot, setSnapshot] = useState<StartupSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ id: string; message: string; denied: boolean } | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [source, setSource] = useState<StartupSourceFilter>("all");
   const [status, setStatus] = useState<StartupStatusFilter>("all");
@@ -161,11 +157,15 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
     mutationBusy.current = true;
     setPendingId(id);
     setActionError(null);
-    const error = await action();
-    if (error) setActionError(t(startupErrorKey(error)));
-    await load();
-    mutationBusy.current = false;
-    setPendingId(null);
+    try {
+      const error = await action();
+      if (error === "cancelled") return;
+      if (error) setActionError({ id, message: t(startupErrorKey(error)), denied: error === "accessDenied" || error === "protected" });
+      await load();
+    } finally {
+      mutationBusy.current = false;
+      setPendingId(null);
+    }
   };
 
   const toggle = (item: StartupItem) => {
@@ -192,11 +192,10 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
   return (
     <div className="stack startup-page">
       <header className="startup-heading">
-        <Hint label={t("startup.back")}>
-          <Button variant="mute" aria-label={t("startup.back")} onClick={onBack}>
-            <ArrowLeft size={16} />
-          </Button>
-        </Hint>
+        <Button variant="chip" className="startup-back" onClick={onBack}>
+          <ArrowLeft size={16} aria-hidden />
+          {t("startup.back")}
+        </Button>
         <div>
           <h1>{t("startup.title")}</h1>
           <p className="muted">{t("startup.subtitle")}</p>
@@ -247,7 +246,9 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
           {t("startup.refresh")}
         </Button>
         <span className="faint startup-count">
-          {t("startup.count", { shown: items.length, total: snapshot?.items.length ?? 0 })}
+          {items.length === snapshot?.items.length
+            ? t("startup.total", { count: items.length })
+            : t("startup.count", { shown: items.length, total: snapshot?.items.length ?? 0 })}
         </span>
       </div>
 
@@ -256,9 +257,9 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
           {loadError}
         </p>
       )}
-      {actionError && (
+      {actionError && !items.some((item) => item.id === actionError.id) && (
         <p className="startup-alert" role="alert">
-          {actionError}
+          {actionError.message}
         </p>
       )}
       {snapshot?.warnings.map((warning) => (
@@ -284,87 +285,73 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
                 <th scope="col">{t("startup.table.name")}</th>
                 <th scope="col">{t("startup.table.source")}</th>
                 <th scope="col">{t("startup.table.state")}</th>
-                <th scope="col">{t("startup.table.risk")}</th>
-                <th scope="col">{t("startup.table.command")}</th>
-                <th scope="col">{t("startup.table.modified")}</th>
                 <th scope="col">{t("startup.table.actions")}</th>
               </tr>
             </thead>
             <tbody>
               {items.map((item) => {
                 const pending = pendingId === item.id;
+                const denied = actionError?.id === item.id && actionError.denied;
+                const open = expanded === item.id;
+                const shared = item.source === "machineRun64" || item.source === "machineRun32" || item.source === "commonStartupFolder";
+                const reason = item.protected ? t("startup.error.protected")
+                  : item.accessDenied ? t("startup.unwritable")
+                  : !item.canToggle ? t("startup.error.unsupported") : null;
                 return (
-                  <tr key={item.id} className={pending ? "pending" : undefined}>
-                    <td>
-                      <span className="startup-name">{item.name}</span>
-                      <span className="startup-location" title={item.location}>
-                        {item.location}
-                      </span>
-                    </td>
-                    <td>{t(startupSourceKey(item.source))}</td>
-                    <td>
-                      {item.protected ? (
-                        <Badge variant="faint">{t("startup.state.protected")}</Badge>
-                      ) : (
-                        <Badge variant={item.enabled ? "accent" : "default"}>
-                          {item.enabled ? t("startup.state.on") : t("startup.state.off")}
-                        </Badge>
-                      )}
-                    </td>
-                    <td>
-                      <span className="startup-risks">
-                        {item.risks.length === 0 ? (
-                          <span className="faint">{t("startup.noRisk")}</span>
-                        ) : (
-                          item.risks.map((risk) => (
-                            <Pill key={risk} tone={risk === "affectsAllUsers" || risk === "destinationExists" ? "note" : "warn"}>
-                              {t(startupRiskKey(risk))}
-                            </Pill>
-                          ))
-                        )}
-                      </span>
-                    </td>
-                    <td>
-                      <span className="startup-command" title={startupCommand(item)}>
-                        {startupCommand(item) || "—"}
-                      </span>
-                    </td>
-                    <td>
-                      <span className="startup-time" title={`${dateTime(item.modifiedAtMs, units.locale)} · ${t(startupModifiedKey(item.modifiedTimeKind))}`}>
-                        {dateTimeShort(item.modifiedAtMs, units.locale)}
-                      </span>
-                    </td>
-                    <td>
-                      <span className="startup-actions">
-                        <StartupSwitch
-                          item={item}
-                          pending={pending}
-                          onToggle={() => toggle(item)}
-                          label={t(item.enabled ? "startup.toggleOff" : "startup.toggleOn", { name: item.name })}
-                        />
-                        <Hint label={t("startup.reveal")}>
-                          <Button
-                            variant="mute"
-                            aria-label={t("startup.reveal")}
-                            disabled={!item.revealPath || pending}
-                            onClick={() => void run(item.id, () => ipc.startupReveal(item.id, item.revision))}
-                          >
-                            <FolderOpen size={14} />
-                          </Button>
-                        </Hint>
-                        <Hint label={t("startup.delete", { name: item.name })}>
-                          <Button
-                            variant="mute"
-                            aria-label={t("startup.delete", { name: item.name })}
-                            disabled={!item.canDelete || pending}
-                            onClick={() => setDeleteItem(item)}
-                          >
-                            <Trash2 size={14} />
-                          </Button>
-                        </Hint>
-                      </span>
-                    </td>
-                  </tr>
+                  <Fragment key={item.id}>
+                    <tr className={pending ? "pending" : undefined}>
+                      <td>
+                        <span className="startup-name" title={item.name}>{item.name}</span>
+                        {item.risks.filter((risk) => risk !== "affectsAllUsers" && risk !== "unsupportedEntry").map((risk) => (
+                          <Pill key={risk} tone="warn">{t(startupRiskKey(risk))}</Pill>
+                        ))}
+                        {reason && <span className="startup-reason">{reason}</span>}
+                        {actionError?.id === item.id && <span className="startup-reason" role="alert">{actionError.message}</span>}
+                      </td>
+                      <td>
+                        {shared && <Shield className="inline mr-1" size={14} aria-hidden />}
+                        {t(startupSourceKey(item.source))}
+                      </td>
+                      <td>
+                        <span className="startup-state">
+                          <StartupSwitch item={item} pending={pendingId !== null || !!reason || denied}
+                            onToggle={() => toggle(item)}
+                            label={t(item.enabled ? "startup.toggleOff" : "startup.toggleOn", { name: item.name })} />
+                          {t(item.enabled ? "startup.state.on" : "startup.state.off")}
+                        </span>
+                      </td>
+                      <td>
+                        <Button variant="chip" aria-expanded={open} aria-controls={open ? "detail-" + item.id : undefined}
+                          aria-label={t("startup.details") + " · " + item.name}
+                          onClick={() => setExpanded(open ? null : item.id)}>
+                          {t(open ? "startup.closeDetails" : "startup.details")}
+                        </Button>
+                      </td>
+                    </tr>
+                    {open && (
+                      <tr id={"detail-" + item.id}>
+                        <td colSpan={4} className="startup-detail">
+                          <dl>
+                            <dt>{t("startup.table.command")}</dt><dd>{startupCommand(item) || "—"}</dd>
+                            <dt>{t("startup.location")}</dt><dd>{item.location}</dd>
+                            <dt>{t("startup.table.modified")}</dt>
+                            <dd>{dateTime(item.modifiedAtMs, units.locale)} · {t(startupModifiedKey(item.modifiedTimeKind))}</dd>
+                          </dl>
+                          <div className="startup-actions">
+                            <Button variant="chip" disabled={!item.revealPath || pendingId !== null}
+                              onClick={() => void run(item.id, () => ipc.startupReveal(item.id, item.revision))}>
+                              <FolderOpen size={14} aria-hidden />{t("startup.reveal")}
+                            </Button>
+                            {item.canDelete && !denied && !item.protected && !item.accessDenied && (
+                              <Button variant="chip" disabled={pendingId !== null} onClick={() => setDeleteItem(item)}>
+                                <Trash2 size={14} aria-hidden />{t("startup.delete", { name: item.name })}
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
             </tbody>

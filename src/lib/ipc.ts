@@ -66,6 +66,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 const STARTUP_ERRORS: readonly StartupErrorCode[] = [
   "accessDenied",
+  "cancelled",
   "notFound",
   "changed",
   "destinationExists",

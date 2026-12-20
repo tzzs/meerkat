@@ -188,7 +188,7 @@
 
 .startup-table {
   width: 100%;
-  min-width: 980px;
+  overflow-wrap: anywhere;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: 12px;
@@ -209,26 +209,32 @@
   text-transform: uppercase;
 }
 
-.startup-table th:nth-child(1) {
-  width: 18%;
+.startup-heading { flex-direction: column; gap: var(--sp-2); }
+.startup-back {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--line-strong);
 }
-.startup-table th:nth-child(2) {
-  width: 12%;
+.startup-table th:nth-child(2) { width: 27%; }
+.startup-table th:nth-child(3) { width: 130px; }
+.startup-table th:nth-child(4) { width: 98px; }
+.startup-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.startup-reason { display: block; margin-top: 4px; font-size: 11px; color: var(--text-2); }
+.startup-reason[role="alert"] { color: var(--m-danger); }
+.startup-detail { background: var(--surface-2); }
+.startup-detail dl {
+  display: grid;
+  grid-template-columns: minmax(60px, 18%) minmax(0, 1fr);
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
 }
-.startup-table th:nth-child(3) {
-  width: 9%;
-}
-.startup-table th:nth-child(4) {
-  width: 15%;
-}
-.startup-table th:nth-child(5) {
-  width: 25%;
-}
-.startup-table th:nth-child(6) {
-  width: 10%;
-}
-.startup-table th:nth-child(7) {
-  width: 11%;
+.startup-detail dd { margin: 0; user-select: text; white-space: pre-wrap; }
+.startup-detail button { white-space: normal; }
+@media (max-width: 640px) {
+  .startup-table th:nth-child(3) { width: 21%; }
+  .startup-table th:nth-child(4) { width: 74px; }
+  .startup-table-wrap .startup-table :is(th, td) { padding-inline: 5px; }
+  .startup-actions { flex-wrap: wrap; }
 }
 
 .startup-table td {
@@ -250,45 +256,11 @@
   opacity: 0.55;
 }
 
-.startup-name,
-.startup-location {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .startup-name {
+  display: block;
   color: var(--text);
   font-weight: 600;
-}
-
-.startup-location {
-  color: var(--text-3);
-  font-size: 10.5px;
-}
-
-.startup-risks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-}
-
-.startup-command {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-ui);
-  color: var(--text-2);
-}
-
-.startup-time {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  user-select: text;
 }
 
 .startup-actions {

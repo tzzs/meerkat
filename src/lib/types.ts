@@ -754,6 +754,7 @@ export type StartupRisk =
   | "destinationExists";
 
 export type StartupErrorCode =
+  | "cancelled"
   | "accessDenied"
   | "notFound"
   | "changed"
@@ -782,6 +783,7 @@ export interface StartupItem {
   revealPath: string | null;
   risks: StartupRisk[];
   canToggle: boolean;
+  accessDenied?: boolean;
   canDelete: boolean;
   protected: boolean;
 }

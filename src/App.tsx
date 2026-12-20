@@ -437,7 +437,10 @@ export default function App() {
             </TabsContent>
             <TabsContent value="tools">
               {toolPage === "startup" ? (
-                <StartupManager onBack={() => setToolPage(null)} />
+                <StartupManager onBack={() => {
+                  setToolPage(null);
+                  requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-tool="startup"]')?.focus());
+                }} />
               ) : (
                 <ToolsTab
                   onOpenTool={(tool) => {

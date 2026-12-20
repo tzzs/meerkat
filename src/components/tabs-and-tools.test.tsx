@@ -500,6 +500,47 @@ describe("Tabs and Tools component integration", () => {
     expect(screen.getAllByRole("combobox")).toHaveLength(2);
   });
 
+  it("keeps protected entries read only and confirms switches through readback", async () => {
+    const item: StartupSnapshot["items"][number] = {
+      id: "demo", revision: "rev", name: "Demo", command: "demo.exe --tray", arguments: "--tray",
+      location: "HKCU Run", enabled: true, source: "userRun", modifiedAtMs: null,
+      modifiedTimeKind: "unknown", filePath: null, revealPath: null, risks: [], protected: false,
+      canToggle: true, canDelete: true,
+    };
+    const snapshot = (enabled: boolean) => ({ ok: true, value: { warnings: [], backups: [], items: [
+      { ...item, enabled }, { ...item, id: "self", name: "Self", protected: true },
+      { ...item, id: "shared", name: "Shared", accessDenied: true, source: "machineRun32" },
+    ] } });
+    mockIpc.startupList.mockResolvedValue(snapshot(true));
+    mockIpc.startupSetEnabled.mockResolvedValueOnce("cancelled").mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("accessDenied");
+    const back = vi.fn();
+    renderWithProviders(<StartupManager onBack={back} />);
+    const toggle = await screen.findByRole("switch", { name: "Disable Demo" });
+    expect(screen.getAllByRole("columnheader")).toHaveLength(4);
+    expect(screen.getByText("3 items")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Disable Self" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("switch", { name: "Disable Shared" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByText("demo.exe --tray")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details · Demo" }));
+    expect(screen.getByText("demo.exe --tray")).toBeTruthy();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(mockIpc.startupList).toHaveBeenCalledTimes(1);
+    mockIpc.startupList.mockResolvedValue(snapshot(false));
+    fireEvent.click(toggle);
+    expect(mockIpc.startupSetEnabled).toHaveBeenCalledWith("demo", false, "rev");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    fireEvent.click(toggle);
+    expect((await screen.findByRole("alert")).closest("tr")).toBe(toggle.closest("tr"));
+    expect(toggle.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back to tools" }));
+    expect(back).toHaveBeenCalledOnce();
+  });
+
   it("ShareCardButton mounts and renders its canvas cleanly", async () => {
     const fillRect = vi.fn();
     const fillText = vi.fn();

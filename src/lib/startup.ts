@@ -32,6 +32,8 @@ export function filterStartup(
 }
 
 export function startupCommand(item: StartupItem): string {
+  // Registry commands already contain their argument string.
+  if (item.arguments && item.command?.endsWith(item.arguments)) return item.command;
   return [item.command ?? "", item.arguments].filter(Boolean).join(" ");
 }
 
@@ -77,6 +79,8 @@ export function startupRiskKey(risk: StartupRisk): Key {
 
 export function startupErrorKey(code: StartupErrorCode): Key {
   switch (code) {
+    case "cancelled":
+      return "startup.cancelled";
     case "accessDenied":
       return "startup.error.accessDenied";
     case "notFound":

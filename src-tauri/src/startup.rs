@@ -68,6 +68,7 @@ pub enum StartupRisk {
 #[serde(rename_all = "camelCase")]
 pub enum StartupErrorCode {
     AccessDenied,
+    Cancelled,
     NotFound,
     Changed,
     DestinationExists,
@@ -104,6 +105,7 @@ pub struct StartupItem {
     pub reveal_path: Option<String>,
     pub risks: Vec<StartupRisk>,
     pub can_toggle: bool,
+    pub access_denied: bool,
     pub can_delete: bool,
     pub protected: bool,
 }
@@ -241,6 +243,23 @@ impl Store {
                 item,
                 native: NativeEntry::Registry { payload: payload.clone(), exists: false, approved_disabled: false },
             });
+        }
+        // Probe existing keys with RegOpenKeyExW only. No key is created or changed.
+        // Approval and Run can have different ACLs. Recheck on every mutation.
+        for entry in &mut observations {
+            let item = &mut entry.item;
+            if self.backup_error || item.source == StartupSource::CommonStartupFolder {
+                item.can_toggle = false;
+                item.can_delete = false;
+                continue;
+            }
+            if item.protected { continue; }
+            let run_denied = item.source.registry() && open_registry(item.source, true).is_err();
+            let approved = matches!(entry.native,
+                NativeEntry::Registry { approved_disabled: true, .. } |
+                NativeEntry::Shortcut { approved_disabled: true, .. });
+            let approval_denied = approved && open_startup_approved(item.source, true).is_err();
+            restrict_actions(item, run_denied, approval_denied);
         }
         (observations, warnings)
     }
@@ -427,6 +446,7 @@ impl Store {
         if item.protected {
             return Err(StartupErrorCode::Protected);
         }
+        if item.access_denied { return Err(StartupErrorCode::AccessDenied); }
         if !item.can_toggle && !item.can_delete {
             return Err(StartupErrorCode::Unsupported);
         }
@@ -520,6 +540,14 @@ impl Store {
     }
 }
 
+fn restrict_actions(item: &mut StartupItem, run_denied: bool, approval_denied: bool) {
+    if run_denied || approval_denied {
+        item.access_denied = true;
+        item.can_toggle = false;
+        item.can_delete = false;
+    }
+}
+
 fn ensure_writable_actions(item: &mut StartupItem) {
     if item.protected {
         item.can_toggle = false;
@@ -591,6 +619,7 @@ fn registry_item_with_state(
         reveal_path: None,
         risks,
         can_toggle: true,
+        access_denied: false,
         can_delete: true,
         protected,
     };
@@ -658,6 +687,7 @@ fn folder_item_with_state(
         reveal_path: Some(path.to_string_lossy().into_owned()),
         risks,
         can_toggle: true,
+        access_denied: false,
         can_delete: true,
         protected,
     };
@@ -696,6 +726,7 @@ fn unsupported_file_item(source: StartupSource, path: &Path) -> Observation {
         reveal_path: Some(path.to_string_lossy().into_owned()),
         risks,
         can_toggle: false,
+        access_denied: false,
         can_delete: false,
         protected: false,
     };
@@ -1230,6 +1261,7 @@ fn wide(value: &str) -> Vec<u16> {
 fn map_win32(code: u32) -> StartupErrorCode {
     match code {
         5 => StartupErrorCode::AccessDenied,
+        1223 => StartupErrorCode::Cancelled,
         2 | 3 => StartupErrorCode::NotFound,
         80 | 183 => StartupErrorCode::DestinationExists,
         _ => StartupErrorCode::Io,
@@ -1237,6 +1269,7 @@ fn map_win32(code: u32) -> StartupErrorCode {
 }
 
 fn map_io(error: std::io::Error) -> StartupErrorCode {
+    if error.raw_os_error() == Some(1223) { return StartupErrorCode::Cancelled; }
     match error.kind() {
         std::io::ErrorKind::PermissionDenied => StartupErrorCode::AccessDenied,
         std::io::ErrorKind::NotFound => StartupErrorCode::NotFound,
@@ -1375,6 +1408,20 @@ mod tests {
         };
         let decoded: BackupRecord = serde_json::from_str(&serde_json::to_string(&record).unwrap()).unwrap();
         assert_eq!(decoded.payload, record.payload);
+    }
+
+    #[test]
+    fn effective_permissions_only_restrict_existing_actions() {
+        let mut item = registry_item(StartupSource::UserRun, "Demo".into(), RegistryValueKind::Sz,
+            "demo.exe".into(), None, Path::new("")).item;
+        restrict_actions(&mut item, false, false);
+        assert!(item.can_toggle && item.can_delete);
+        restrict_actions(&mut item, false, true);
+        assert!(!item.can_toggle && !item.can_delete && item.access_denied);
+        restrict_actions(&mut item, false, false);
+        assert!(!item.can_toggle);
+        assert_eq!(map_win32(1223), StartupErrorCode::Cancelled);
+        assert_eq!(map_win32(5), StartupErrorCode::AccessDenied);
     }
 
     #[test]
