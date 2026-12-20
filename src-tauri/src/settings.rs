@@ -266,7 +266,7 @@ pub fn default_sections(tab: &str) -> Vec<SectionConfig> {
         "overview" => vec!["summary", "charts", "topApps", "worthALook", "runaway", "storage", "insights", "byHour"],
         "history" => vec!["timeline", "ranking", "events"],
         "cpu" => vec!["load", "perCore", "userSystem", "history", "apps"],
-        "memory" => vec!["breakdown", "pressure", "commit", "history", "apps"],
+        "memory" => vec!["apps", "breakdown", "pressure", "commit", "history"],
         "disk" => vec!["rate", "volumes", "storageMap", "today", "history", "apps"],
         "network" => vec!["rate", "adapters", "totals", "ports", "history", "connections"],
         "gpu" => vec!["utilisation", "adapters", "memory", "history", "apps"],
@@ -776,7 +776,7 @@ mod tests {
         let cpu = tab(&settings, "cpu");
         assert_eq!(ids(&cpu.sections), vec!["history", "load", "perCore", "userSystem", "apps"]);
         assert!(!cpu.sections[1].visible, "a hidden section stays hidden");
-        assert_eq!(ids(&tab(&settings, "memory").sections), vec!["breakdown", "pressure", "commit", "history", "apps"]);
+        assert_eq!(ids(&tab(&settings, "memory").sections), vec!["apps", "breakdown", "pressure", "commit", "history"]);
 
         // The file itself was rewritten, and the old one kept.
         let on_disk: Value = serde_json::from_str(&fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();

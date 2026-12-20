@@ -713,23 +713,28 @@ const AppRow = memo(function AppRow({
   );
 }, sameRow);
 
+type RankingMode =
+  | { mode: "overview"; metric: AppMetric; onMetricChange: (metric: AppMetric) => void; cap: number }
+  | { mode: "cpu" | "memory" | "disk" | "network"; metric?: never; onMetricChange?: never; cap?: never };
+
 export function AppTable({
+  mode,
   apps,
-  metric,
+  metric: selected,
   onMetricChange,
   units,
   t,
   cap,
   seedQuery,
-}: {
+}: RankingMode & {
   apps: AppInfo[];
-  metric: AppMetric;
-  onMetricChange: (metric: AppMetric) => void;
   units: UnitPrefs;
   t: Translate;
-  cap?: number;
   seedQuery?: string;
 }) {
+  const metric = mode === "overview" ? selected : mode === "network" ? "connections" : mode;
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
   const { requestQuit, openDetail } = useStore();
   const [pins, togglePin] = usePins();
   const [query, setQuery] = useState(seedQuery ?? "");
@@ -752,15 +757,18 @@ export function AppTable({
     );
   }, [apps, query, t]);
 
-  const ordered = useMemo(() => orderApps(filtered, pins, metric), [filtered, pins, metric]);
+  const ordered = useMemo(() => orderApps(filtered, mode === "overview" ? pins : [], metric), [filtered, pins, metric, mode]);
   const latest = useRef(ordered);
   latest.current = ordered;
+
+  const remaining = mode === "memory" && !query.trim() ? ordered.length - 8 : 0;
+  const limit = remaining > 0 && !expanded ? 8 : cap;
 
   // The cap comes after the hold, so a held list keeps the same rows, not just the same order.
   const rows = useMemo(() => {
     const shown = holdOrder(ordered, held);
-    return cap ? shown.slice(0, cap) : shown;
-  }, [ordered, held, cap]);
+    return limit ? shown.slice(0, limit) : shown;
+  }, [ordered, held, limit]);
 
   const hold = useCallback(() => setHeld((current) => current ?? latest.current.map((a) => a.key)), []);
 
@@ -874,7 +882,7 @@ export function AppTable({
   };
 
   return (
-    <div className="app-table">
+    <div className="app-table" data-mode={mode}>
       <div className="table-tools">
         <input
           className="find"
@@ -884,24 +892,38 @@ export function AppTable({
           onChange={(e) => setQuery(e.target.value)}
           spellCheck={false}
         />
-        <ToggleGroup
-          type="single"
-          className="ml-auto"
-          value={metric}
-          onValueChange={(next) => {
-            if (next) onMetricChange(next as AppMetric);
-          }}
-          aria-label={t("list.sortBy")}
-        >
-          {(["cpu", "memory", "disk", "connections"] as AppMetric[]).map((key) => (
-            <ToggleChip key={key} value={key}>
-              {t(`list.${key === "connections" ? "network" : key}`)}
-            </ToggleChip>
-          ))}
-        </ToggleGroup>
+        {mode === "overview" && (
+          <ToggleGroup
+            type="single"
+            className="ml-auto"
+            value={metric}
+            onValueChange={(next) => {
+              if (next) onMetricChange(next as AppMetric);
+            }}
+            aria-label={t("list.sortBy")}
+          >
+            {(["cpu", "memory", "disk", "connections"] as AppMetric[]).map((key) => (
+              <ToggleChip key={key} value={key}>
+                {t(`list.${key === "connections" ? "network" : key}`)}
+              </ToggleChip>
+            ))}
+          </ToggleGroup>
+        )}
+        {remaining > 0 && (
+          <Button
+            variant="chip"
+            className="ml-auto"
+            aria-controls={listId}
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? t("memory.less") : t("memory.more", { count: remaining })}
+          </Button>
+        )}
       </div>
       <div
         className="rows"
+        id={listId}
         ref={listRef}
         data-count={rows.length}
         data-held={held ? "" : undefined}

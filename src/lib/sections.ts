@@ -13,7 +13,7 @@ export const TAB_SECTIONS: Readonly<Record<string, readonly string[]>> = {
   overview: ["charts", "topApps", "worthALook", "runaway", "storage", "byHour"],
   history: ["timeline", "ranking", "events"],
   cpu: ["perCore", "history", "apps"],
-  memory: ["breakdown", "history", "apps"],
+  memory: ["apps", "breakdown", "history"],
   disk: ["today", "volumes", "storageMap", "history", "apps"],
   network: ["totals", "adapters", "history", "ports", "connections"],
   gpu: ["adapters", "apps", "history"],
