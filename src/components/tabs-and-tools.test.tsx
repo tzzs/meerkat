@@ -56,7 +56,7 @@ vi.mock("../lib/ipc", () => ({
 
 import { StoreProvider, fallbackSettings } from "../lib/store";
 import { TooltipProvider } from "./ui/tooltip";
-import { CpuTab, MemoryTab, OverviewTab, DiskTab, NetworkTab } from "./tabs";
+import { BatteryTab, CpuTab, MemoryTab, OverviewTab, DiskTab, NetworkTab } from "./tabs";
 import { HistoryTab } from "./history";
 import { BluetoothTab } from "./bluetooth";
 import { StartupManager } from "./tools";
@@ -333,6 +333,38 @@ describe("Page rankings", () => {
     fireEvent.change(search, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Show top 8 only" }));
     expect(rows()).toHaveLength(8);
+  });
+});
+
+describe("Thermal readings", () => {
+  it.each([null, 61])("keeps GPU targets and missing values distinct with CPU %s", async (cpuCelsius) => {
+    const sample = makeSnapshot();
+    sample.temperature = { cpuCelsius, gpuCelsius: 50, hottest: cpuCelsius ?? 50, availability: "partial", sensors: [], history: [] };
+    const adapter = { index: 0, name: "Card A", temperatureC: 50, fanPercent: 0, powerWatts: null,
+      dedicatedTotalBytes: null, dedicatedUsedBytes: null, sharedUsedBytes: null, utilizationPercent: null };
+    sample.gpu.adapters = [adapter, { ...adapter, name: "Card B", index: 1, temperatureC: 44, fanPercent: null }];
+    mockIpc.snapshot.mockResolvedValue(sample);
+    renderWithProviders(<BatteryTab />);
+    expect(await screen.findByText("50°C")).toBeTruthy();
+    expect(screen.getByText("44°C")).toBeTruthy();
+    expect(screen.getAllByText("Card A")).toHaveLength(2);
+    expect(screen.getByText("0%")).toBeTruthy();
+    expect(screen.getAllByText("No reading")).toHaveLength(cpuCelsius ? 2 : 3);
+    expect(Boolean(screen.queryByText("61°C"))).toBe(cpuCelsius !== null);
+    expect(screen.queryByText("Hottest")).toBeNull();
+  });
+
+  it("does not invent readings or a trend across isolated buckets", async () => {
+    const sample = makeSnapshot();
+    sample.temperature = { cpuCelsius: null, gpuCelsius: null, hottest: null, availability: "unavailable", sensors: [], history: [] };
+    mockIpc.snapshot.mockResolvedValue(sample);
+    mockIpc.historySeries.mockResolvedValue({ metric: "temp", bucketSeconds: 60, rangeSeconds: 3600,
+      points: [10, 1].map((minutes) => ({ atMs: Date.now() - minutes * 60000, value: 50, secondary: null })) });
+    renderWithProviders(<BatteryTab />);
+    await screen.findByText("Motherboard and case fans");
+    await waitFor(() => expect(mockIpc.historySeries).toHaveBeenCalled());
+    expect(screen.queryByText(/Highest available temperature/)).toBeNull();
+    expect(screen.queryByText("0%")).toBeNull();
   });
 });
 

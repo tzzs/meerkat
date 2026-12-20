@@ -503,7 +503,9 @@ export type PowerTabMode = "battery" | "thermal" | "hidden";
 export function powerTabMode(s: Snapshot | null): PowerTabMode {
   if (!s) return "battery";
   if (s.battery.hasBattery) return "battery";
-  return s.temperature.hottest !== null || s.temperature.sensors.length > 0 ? "thermal" : "hidden";
+  return s.temperature.hottest !== null || s.temperature.sensors.length > 0 ||
+    s.gpu?.adapters.some((adapter) => adapter.fanPercent != null || adapter.temperatureC != null)
+    ? "thermal" : "hidden";
 }
 
 /** Headline number for a metric, used by tray readouts and panel tiles alike. */

@@ -376,7 +376,7 @@ export default function App() {
             const tone = TAB_TONE[x.id];
             const trigger = (
               <TabsTrigger value={x.id} style={tone ? ({ ["--tone" as string]: tone } as CSSProperties) : undefined}>
-                {t(x.id === "battery" && powerMode === "thermal" ? "metric.temperature" : TAB_LABEL[x.id] ?? "tab.overview")}
+                {t(x.id === "battery" && powerMode === "thermal" ? "temperature.title" : TAB_LABEL[x.id] ?? "tab.overview")}
               </TabsTrigger>
             );
             // Ctrl+1 to Ctrl+8 pick the tab at that place in the bar, so the bar says which.

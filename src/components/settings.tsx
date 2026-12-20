@@ -219,7 +219,7 @@ function General({ settings, save }: { settings: Settings; save: (s: Settings) =
         (x) =>
           [
             x.id,
-            t(x.id === "battery" && powerMode === "thermal" ? "metric.temperature" : TAB_LABEL[x.id] ?? "tab.overview"),
+            t(x.id === "battery" && powerMode === "thermal" ? "temperature.title" : TAB_LABEL[x.id] ?? "tab.overview"),
           ] as [string, string],
       ),
   ];
@@ -590,7 +590,7 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
         // The power tab is not a choice on hardware that has nothing to put in it.
         const mode = powerTabMode(snapshot);
         const offHardware = tab.id === "battery" && mode === "hidden";
-        const label = tab.id === "battery" && mode === "thermal" ? "metric.temperature" : TAB_LABEL[tab.id];
+        const label = tab.id === "battery" && mode === "thermal" ? "temperature.title" : TAB_LABEL[tab.id];
         const name = t(label);
         const sections = effectiveSections(tab, tab.id);
         const open = openTab === tab.id;
