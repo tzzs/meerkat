@@ -717,6 +717,7 @@ const zh: Record<Key, string> = {
   "startup.backups.title": "已删除的备份",
   "startup.backups.hint": "删除会从 Windows 中移除项目，但原始副本会保留在这里。",
   "startup.backups.empty": "没有等待恢复的已删除启动项。",
+  "startup.backups.sharedReadOnly": "所有用户的备份仅供查看。",
   "startup.backups.restore": "恢复",
   "startup.backups.created": "保存于 {time}",
   "startup.warning": "有些位置无法读取。{reason}",

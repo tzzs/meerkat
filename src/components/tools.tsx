@@ -386,10 +386,14 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
                     {t(startupSourceKey(backup.source))} · {t("startup.backups.created", { time: dateTime(backup.createdAtMs, units.locale) })}
                   </span>
                 </div>
-                <Button variant="chip" onClick={() => setRestoreBackup(backup)}>
-                  <RotateCcw size={13} aria-hidden="true" />
-                  {t("startup.backups.restore")}
-                </Button>
+                {backup.source === "userRun" || backup.source === "userStartupFolder" ? (
+                  <Button variant="chip" onClick={() => setRestoreBackup(backup)}>
+                    <RotateCcw size={13} aria-hidden="true" />
+                    {t("startup.backups.restore")}
+                  </Button>
+                ) : (
+                  <span className="faint">{t("startup.backups.sharedReadOnly")}</span>
+                )}
               </div>
             ))}
           </div>

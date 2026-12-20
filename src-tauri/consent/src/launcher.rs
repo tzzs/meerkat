@@ -68,7 +68,26 @@ impl Request {
         drop(before);
         let pid = std::process::id();
         let pipe = outbound(pid)?;
-        let child = elevate(&path, pid)?;
+        // ShellExecuteEx may use STA shell extensions. Do not inherit the
+        // COM apartment of a shared Tauri runtime worker.
+        let child = std::thread::Builder::new()
+            .spawn(move || {
+                use windows_sys::Win32::System::Com::*;
+                require(
+                    unsafe {
+                        CoInitializeEx(
+                            null(),
+                            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+                        )
+                    } >= 0,
+                )?;
+                let result = elevate(&path, pid);
+                unsafe { CoUninitialize() };
+                result
+            })
+            .map_err(|_| Error::Denied)?
+            .join()
+            .map_err(|_| Error::Denied)??;
         send(pipe.as_raw_handle(), child.as_raw_handle(), &self.encode())?;
         let mut code = 0;
         require(

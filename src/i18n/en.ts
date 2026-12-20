@@ -718,6 +718,7 @@ const en = {
   "startup.backups.title": "Deleted backups",
   "startup.backups.hint": "Deleting an item removes it from Windows but keeps an original copy here.",
   "startup.backups.empty": "No deleted startup item is waiting to be restored.",
+  "startup.backups.sharedReadOnly": "All-users backups are read-only.",
   "startup.backups.restore": "Restore",
   "startup.backups.created": "Saved {time}",
   "startup.warning": "Some locations could not be read. {reason}",

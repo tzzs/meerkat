@@ -1350,15 +1350,15 @@ pub async fn startup_set_enabled(
     enabled: bool,
     revision: String,
 ) -> Result<(), StartupErrorCode> {
-    let request = state.startup.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-        .set_enabled(&id, enabled, &revision)?;
-    let Some(request) = request else { return Ok(()) };
     if window.label() != "main" || !window.is_focused().unwrap_or(false) {
         return Err(StartupErrorCode::Protected);
     }
+    let request = state.startup.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        .set_enabled(&id, enabled, &revision)?;
+    let Some(request) = request else { return Ok(()) };
+    if !window.is_focused().unwrap_or(false) { return Err(StartupErrorCode::Protected); }
     // Never hold the store lock or an async runtime worker during native consent.
     tauri::async_runtime::spawn_blocking(move || {
-        let _ = crate::audio::init_com();
         request.launch(enabled, PINNED_WORKER)
     }).await.map_err(|_| StartupErrorCode::Unavailable)?.map_err(|error| match error {
         consent::Error::Cancelled => StartupErrorCode::Cancelled,

@@ -576,7 +576,10 @@ describe("Tabs and Tools component integration", () => {
       canToggle: true, canDelete: false, requiresElevation: true, accessDenied: false,
     };
     const snapshot = (enabled: boolean) => ({
-      ok: true, value: { items: [{ ...item, enabled }], warnings: [], backups: [] },
+      ok: true, value: { items: [{ ...item, enabled }], warnings: [], backups: [{
+        id: "backup", itemId: "prior", name: "Earlier app", source, command: null, location: "HKLM",
+        createdAtMs: 100, operation: "delete" as const, restored: false,
+      }] },
     });
     mockIpc.startupList.mockResolvedValue(snapshot(true));
     mockIpc.startupSetEnabled.mockResolvedValueOnce("cancelled").mockResolvedValueOnce(null);
@@ -584,6 +587,8 @@ describe("Tabs and Tools component integration", () => {
     const toggle = await screen.findByRole("switch", {
       name: "Disable Example", description: /All users.*administrator approval for this change only/,
     });
+    expect(screen.getByText("All-users backups are read-only.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
     expect(toggle.closest("tr")?.querySelector("svg.lucide-shield[aria-hidden]")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Details · Example" }));
     expect(screen.queryByRole("button", { name: "Delete Example" })).toBeNull();
