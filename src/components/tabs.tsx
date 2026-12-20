@@ -209,7 +209,7 @@ const HistoryChart = memo(function HistoryChart({
       </div>
     );
   }
-  if (!built.stats) {
+  if (!built.stats || (metric === "temp" && !built.segments.some((run) => run.length >= 2))) {
     return (
       <div className="chart-placeholder" style={{ height }}>
         <span>{t("state.noData")}</span>
@@ -450,14 +450,12 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
     },
     {
       metric: "temperature",
-      label: t("metric.temperature"),
+      label: t("temperature.peak"),
       value: snapshot.temperature.hottest !== null ? formatTemp(snapshot.temperature.hottest, units) : "—",
       sub:
-        snapshot.temperature.sensors.length > 0
-          ? `${snapshot.temperature.sensors.length} ${t("label.sensors")}`
-          : snapshot.temperature.availability === "partial"
-            ? t("state.partial")
-            : t("state.unavailable"),
+        snapshot.temperature.hottest === null
+          ? t("state.unavailable")
+          : t("temperature.available"),
       open: "battery",
     },
   ];
@@ -1389,13 +1387,63 @@ function GpuAppsCard({ rows, search }: { rows: GpuAppRow[]; search?: string }) {
   );
 }
 
+function ThermalReadings() {
+  const { snapshot, t, units } = useStore();
+  if (!snapshot) return null;
+  const { temperature, gpu, machine, takenAtMs } = snapshot;
+  const missing = t("temperature.noReading");
+  const degrees = (value: number | null) => value == null ? missing : formatTemp(value, units);
+  const row = (name: string, source: string, value: string) => (
+    <div className="flex items-center justify-between gap-3 border-b border-line py-2 last:border-0">
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <div className="font-medium">{name}</div>
+        <div className="hint faint">{source}</div>
+      </div>
+      <span className={value === missing ? "hint faint text-right" : "num shrink-0 text-lg font-semibold"}>{value}</span>
+    </div>
+  );
+  // The current NVML bridge matches by name. Equal model names cannot identify individual cards.
+  const adapters = [...new Map(gpu.adapters.map((a) => [a.name, a])).values()];
+  const source = (a: GpuAdapter) =>
+    gpu.adapters.filter((other) => other.name === a.name).length > 1
+      ? t("temperature.sameModel") : "GPU · NVIDIA NVML";
+  return (
+    <>
+      <Card title={t("metric.temperature")} tone={TONE.temperature}>
+        {row(machine.chipName, "CPU · Windows", degrees(temperature.cpuCelsius))}
+        {adapters.map((a) => (
+          <div key={a.index}>{row(a.name, a.temperatureC == null ? "GPU" : source(a), degrees(a.temperatureC))}</div>
+        ))}
+        {!adapters.some((a) => a.temperatureC != null) && (temperature.gpuCelsius != null || !adapters.length) &&
+          row("GPU", "Windows", degrees(temperature.gpuCelsius))}
+        {temperature.sensors.map((sensor, index) => (
+          <div key={sensor.id + index}>{row(sensor.label || sensor.id, "Windows · " + sensor.id, degrees(sensor.celsius))}</div>
+        ))}
+        <p className="hint faint mt-3">{t("temperature.sample", {
+          time: new Date(takenAtMs).toLocaleTimeString(units.locale),
+        })}</p>
+      </Card>
+      <Card title={t("temperature.fans")}>
+        {adapters.map((a) => (
+          <div key={a.index}>
+            {row(a.name, a.fanPercent == null ? "GPU" : source(a),
+              a.fanPercent == null ? missing : formatPercent(a.fanPercent, units.locale, 0))}
+          </div>
+        ))}
+        {row(t("temperature.board"), t("temperature.unsupported"), missing)}
+        <p className="hint faint mt-3">{t("temperature.fanHelp")}</p>
+      </Card>
+    </>
+  );
+}
+
 export function BatteryTab() {
   const { snapshot, settings, units, t } = useStore();
   const [range, setRange] = useTabState("battery", "range", 3600);
   const order = visibleSections(settings, "battery");
   if (!snapshot) return <Missing />;
   const b = snapshot.battery;
-  const temp = snapshot.temperature;
+
 
   return (
     <div className="stack">
@@ -1431,22 +1479,7 @@ export function BatteryTab() {
         order={order}
         parts={{
           power: (
-            <Card title={t("temperature.title")} tone={TONE.temperature}>
-              <div className="hero-figure">
-                <Tween className="huge num" style={{ color: TONE.temperature }} value={temp.hottest} format={(n) => formatTemp(n, units)} />
-                <span className="faint">{t("label.hottest")}</span>
-              </div>
-              <div className="breakdown">
-                {temp.sensors.map((s) => (
-                  <div key={s.id} className="break-row">
-                    <span className="break-label">{s.label}</span>
-                    <Meter ratio={Math.min(1, s.celsius / 110)} color={TONE.temperature} />
-                    <span className="break-value num">{formatTemp(s.celsius, units)}</span>
-                  </div>
-                ))}
-              </div>
-              <AvailabilityNote state={temp.availability} t={t} />
-            </Card>
+            <ThermalReadings />
           ),
           history: (
             <HistoryCard
@@ -1455,7 +1488,7 @@ export function BatteryTab() {
               series={
                 b.hasBattery
                   ? [{ metric: "battery", tone: TONE.battery }]
-                  : [{ metric: "temp", tone: TONE.temperature }]
+                  : [{ metric: "temp", tone: TONE.temperature, label: t("temperature.trend") }]
               }
             />
           ),
