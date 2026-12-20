@@ -650,7 +650,7 @@ const en = {
   "tools.perf.description": "Record a game or app and review what limited it.",
   "tools.screen.name": "Screen Time",
   "tools.screen.description": "Explore active app and website time on this PC by day, week, month or year.",
-  "tools.screen.active": "Screen Time active",
+  "tools.screen.active": "Screen Time enabled",
   "tools.screen.paused": "Screen Time paused",
   "tools.startup.name": "Startup items",
   "tools.startup.description": "See what Windows starts, and disable or remove an entry with a backup.",

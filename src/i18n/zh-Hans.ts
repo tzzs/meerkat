@@ -649,7 +649,7 @@ const zh: Record<Key, string> = {
   "tools.perf.description": "录制游戏或应用，查看是什么限制了它。",
   "tools.screen.name": "屏幕时间",
   "tools.screen.description": "按日、周、月或年查看本机前台应用和网站的使用时长。",
-  "tools.screen.active": "屏幕时间记录中",
+  "tools.screen.active": "屏幕时间已开启",
   "tools.screen.paused": "屏幕时间已暂停",
   "tools.startup.name": "启动项",
   "tools.startup.description": "查看 Windows 启动了什么，并在备份后禁用或删除项目。",

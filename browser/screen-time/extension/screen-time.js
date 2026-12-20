@@ -84,7 +84,7 @@ export function install(api, clock = globalThis) {
 
   async function sample(s) {
     if (s.outstanding) return;
-    if (s.blurred) return send(s, null);
+    if (s.blurred || !s.active) return send(s, null);
     const version = ++revision;
     try {
       const win = await api.windows.getLastFocused();
@@ -143,7 +143,13 @@ export function install(api, clock = globalThis) {
         s.outstanding--;
         s.validatedAt = now();
         s.ready = true;
-        if (!s.outstanding && s.resample) {
+        const wasActive = s.active;
+        s.active = reply.active === true;
+        if (!s.active) {
+          ++revision;
+          return;
+        }
+        if (!s.outstanding && !s.blurred && (s.resample || !wasActive)) {
           s.resample = false;
           void sample(s);
         }

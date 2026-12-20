@@ -166,6 +166,19 @@ fn file_explorer(class: &[u16]) -> bool {
         || class.iter().copied().eq("ExploreWClass".encode_utf16())
 }
 
+// The peer has already authenticated the browser and its user, so the
+// preflight needs only the current console and foreground window owner.
+pub fn browser_active(pid: u32) -> bool {
+    active_console().is_some()
+        && unsafe {
+            let hwnd = GetForegroundWindow();
+            !hwnd.is_invalid()
+                && IsWindowVisible(hwnd).as_bool()
+                && !IsIconic(hwnd).as_bool()
+                && window_pid(hwnd) == Some(pid)
+        }
+}
+
 pub fn foreground() -> Option<Focus> {
     let session = active_console()?;
     unsafe {

@@ -53,6 +53,17 @@ struct Message {
     at_ms: u64,
 }
 
+impl Message {
+    // Retain only a blank heartbeat whenever the browser is no longer
+    // foreground or the local session is locked, remote, idle or unknown.
+    fn for_session(mut self, active: bool) -> Self {
+        if !active {
+            self.host = None;
+        }
+        self
+    }
+}
+
 fn require(ok: bool) -> io::Result<()> {
     if ok {
         Ok(())
@@ -730,7 +741,7 @@ impl Gate {
             return false;
         }
         let stamp = m.at_ms;
-        let owner = m.host.is_some().then_some(slot);
+        let owner = Some(slot);
         if !callback(BrowserEvent {
             browser_pid: pid,
             at_ms: stamp,
@@ -816,11 +827,12 @@ impl Slot {
         let n = receive(h, &mut buf)?;
         let now = now_ms();
         let m = parse(&buf[..n], now)?;
+        let active = crate::screen_foreground::browser_active(client.peer.browser.pid);
         let ok = gate.accept(
             index,
             client.peer.browser.pid,
             client.last.is_none(),
-            m,
+            m.for_session(active),
             now,
             callback,
         );
@@ -831,7 +843,8 @@ impl Slot {
             client.rejected = true;
         }
         client.last = Some(Instant::now());
-        send(h, &[u8::from(ok)])
+        // Zero closes the port, one grants connectivity only, two permits a tab query.
+        send(h, &[if ok { 1 + u8::from(active) } else { 0 }])
     }
 
     fn close(&mut self, index: usize, gate: &mut Gate, callback: &impl Fn(BrowserEvent) -> bool) {
@@ -912,11 +925,11 @@ fn frame_len(bytes: [u8; 4]) -> io::Result<usize> {
     Ok(n)
 }
 
-fn reply(ok: bool) -> Vec<u8> {
-    let json = if ok {
-        r#"{"ok":true}"#
-    } else {
-        r#"{"ok":false}"#
+fn reply(ack: u8) -> Vec<u8> {
+    let json = match ack {
+        2 => r#"{"ok":true,"active":true}"#,
+        1 => r#"{"ok":true,"active":false}"#,
+        _ => r#"{"ok":false}"#,
     };
     let mut bytes = (json.len() as u32).to_ne_bytes().to_vec();
     bytes.extend_from_slice(json.as_bytes());
@@ -956,16 +969,16 @@ fn stdio(
     mut input: File,
     mut output: File,
     frames: mpsc::SyncSender<Vec<u8>>,
-    replies: mpsc::Receiver<bool>,
+    replies: mpsc::Receiver<u8>,
 ) -> io::Result<()> {
     loop {
         let bytes = read_frame(&mut input)?;
         require(frames.try_send(bytes).is_ok())?;
-        let ok = replies
+        let ack = replies
             .recv_timeout(IDLE)
             .map_err(|_| io::ErrorKind::BrokenPipe)?;
-        output.write_all(&reply(ok))?;
-        if !ok {
+        output.write_all(&reply(ack))?;
+        if ack == 0 {
             return Ok(());
         }
     }
@@ -1023,6 +1036,11 @@ fn bridge() -> io::Result<()> {
         };
         require(m.at_ms > last && (last != 0 || m.host.is_none()))?;
         last = m.at_ms;
+        let m = if m.host.is_some() {
+            m.for_session(crate::screen_foreground::browser_active(browser.pid))
+        } else {
+            m
+        };
         let json = serde_json::to_vec(&m)?;
         send(pipe, &json)?;
         let start = Instant::now();
@@ -1031,8 +1049,8 @@ fn bridge() -> io::Result<()> {
             thread::sleep(Duration::from_millis(20));
         }
         let mut ack = [0];
-        require(receive(pipe, &mut ack)? == 1 && ack[0] <= 1)?;
-        require(outgoing.try_send(ack[0] == 1).is_ok())?;
+        require(receive(pipe, &mut ack)? == 1 && ack[0] <= 2)?;
+        require(outgoing.try_send(ack[0]).is_ok())?;
         if ack[0] == 0 {
             // Give the worker a bounded chance to deliver a negative reply.
             let _ = incoming.recv_timeout(Duration::from_millis(500));
@@ -1104,14 +1122,15 @@ mod tests {
             frame_len((MAX_FRAME as u32).to_ne_bytes()).unwrap(),
             MAX_FRAME
         );
-        for ok in [true, false] {
-            let data = reply(ok);
+        for ack in [0, 1, 2] {
+            let data = reply(ack);
             assert_eq!(
                 u32::from_ne_bytes(data[..4].try_into().unwrap()) as usize,
                 data.len() - 4
             );
             let payload: serde_json::Value = serde_json::from_slice(&data[4..]).unwrap();
-            assert_eq!(payload, serde_json::json!({"ok":ok}));
+            assert_eq!(payload["ok"], ack != 0);
+            assert_eq!(payload["active"].as_bool(), (ack != 0).then_some(ack == 2));
         }
         assert!(parse(&[b' '; MAX_FRAME + 1], 5000).is_err());
         assert!(parse(&[0xff], 5000).is_err());
@@ -1182,9 +1201,12 @@ mod tests {
                 self.0.read(&mut buf[..n])
             }
         }
-        let data = [reply(true), reply(false)].concat();
+        let data = [reply(2), reply(0)].concat();
         let mut input = Fragmented(&data);
-        assert_eq!(read_frame(&mut input).unwrap(), br#"{"ok":true}"#);
+        assert_eq!(
+            read_frame(&mut input).unwrap(),
+            br#"{"ok":true,"active":true}"#
+        );
         assert_eq!(read_frame(&mut input).unwrap(), br#"{"ok":false}"#);
         assert!(read_frame(&mut input).is_err());
         assert!(read_frame(&mut &data[..5]).is_err());
@@ -1287,6 +1309,24 @@ mod tests {
         assert!(!gate.accept(0, 10, true, msg(103, None), 110, &callback));
         assert!(gate.accept(0, 10, true, msg(111, None), 111, &callback));
         assert!(!gate.accept(0, 10, false, msg(9000, domain), 9000, &callback));
+    }
+
+    #[test]
+    fn inactive_sessions_keep_only_blank_heartbeats_until_disconnect() {
+        let mut gate = Gate::default();
+        let events = RefCell::new(Vec::new());
+        let callback = |e: BrowserEvent| {
+            events.borrow_mut().push((e.host, e.disconnected));
+            true
+        };
+        assert!(gate.accept(0, 10, true, msg(100, None), 100, &callback));
+        for (at, active) in [(101, false), (102, true), (103, false)] {
+            let m = msg(at, Some("synthetic.example")).for_session(active);
+            assert!(gate.accept(0, 10, false, m, at, &callback));
+            assert_eq!(events.borrow().last().unwrap().0.is_some(), active);
+        }
+        gate.clear(0, 10, 104, &callback);
+        assert_eq!(events.borrow().last(), Some(&(None, true)));
     }
 
     #[test]

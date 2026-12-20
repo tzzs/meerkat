@@ -184,6 +184,8 @@ describe("Screen Time", () => {
     fireEvent.click(screen.getByText("Year"));
     expect((await screen.findByRole("alert")).textContent).toContain("report is unavailable");
     expect(api.status).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Status unknown").getAttribute("data-live")).toBe("false");
+    expect(screen.queryByText("Recording")).toBeNull();
     expect(screen.queryByText("news.example")).toBeNull();
     expect(screen.queryByText("editor.exe")).toBeNull();
     expect(screen.queryByText("Extension connected")).toBeNull();

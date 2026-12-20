@@ -353,7 +353,7 @@ export function ScreenTime({ onBack }: { onBack: () => void }) {
   const days = (n: number) => zh ? n + " 天" : n + " days";
   const disabled = !prefs?.enabled;
   const status = data?.error ? t("Check recording", "记录异常")
-    : disabled ? t("Off", "未开启") : prefs?.paused ? t("Paused", "已暂停") : t("Recording", "正在记录");
+    : disabled ? t("Off", "未开启") : prefs?.paused ? t("Paused", "已暂停") : !data ? t("Status unknown", "记录状态未知") : t("Recording", "正在记录");
   const connection = !prefs?.sites || disabled ? t("Websites off", "网站统计已关闭")
     : prefs.paused ? t("Websites paused", "网站统计已暂停")
     : !data ? t("Connection unknown", "连接状态未知")
@@ -397,7 +397,7 @@ export function ScreenTime({ onBack }: { onBack: () => void }) {
         <h1>{title}</h1>
         {prefs && (
           <>
-            <span className="st-status" data-live={prefs.enabled && !prefs.paused && !data?.error}>
+            <span className="st-status" data-live={prefs.enabled && !prefs.paused && !!data && !data.error}>
               <i aria-hidden="true" />{status}
             </span>
             <div className="st-actions">

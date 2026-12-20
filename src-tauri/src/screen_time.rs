@@ -215,6 +215,7 @@ struct Engine {
     sites: Arc<Mutex<Sites>>,
     listener: Option<browser::Listener>,
     fault: bool,
+    unknown_retention: bool,
     stopping: bool,
 }
 
@@ -225,9 +226,18 @@ impl Engine {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
             .filter(|cfg| cfg.prefs.valid() && (!cfg.prefs.enabled || cfg.started_at.is_some()));
-        let settings = decoded.unwrap_or_default();
+        // Never prune existing records based on a guessed policy. Stay off
+        // and prompt for confirmation before selecting a shorter window.
+        let unknown_retention = decoded.is_none()
+            && (file.try_exists().unwrap_or(true)
+                || dir.join("hours.sqlite3").try_exists().unwrap_or(true));
+        let mut settings = decoded.unwrap_or_default();
+        if unknown_retention {
+            settings.prefs.retention_days = 730;
+        }
         let mut engine = Self {
-            fault: decoded.is_none() && file.exists(),
+            fault: unknown_retention,
+            unknown_retention,
             dir,
             settings,
             store: None,
@@ -248,7 +258,7 @@ impl Engine {
     }
 
     fn prepare(&mut self) -> Result<()> {
-        if self.settings.prefs.enabled || self.db_path().exists() {
+        if self.settings.prefs.enabled || self.db_path().try_exists().map_err(|_| FAILED)? {
             self.open_db()?;
         }
         self.prune()?;
@@ -264,6 +274,9 @@ impl Engine {
     }
 
     fn prune(&mut self) -> Result<()> {
+        if self.unknown_retention {
+            return Ok(());
+        }
         let date = Local::now().date_naive();
         if self.last_day != Some(date) {
             if let Some(store) = &mut self.store {
@@ -282,6 +295,7 @@ impl Engine {
         fs::write(&tmp, serde_json::to_vec(&next).map_err(|_| FAILED)?).map_err(|_| FAILED)?;
         fs::rename(tmp, self.dir.join("consent.json")).map_err(|_| FAILED)?;
         self.settings = next;
+        self.unknown_retention = false;
         Ok(())
     }
 
@@ -349,7 +363,7 @@ impl Engine {
     fn clear(&mut self, sites_only: bool) -> Result<()> {
         self.disconnect();
         let result = (|| {
-            if self.db_path().exists() {
+            if self.db_path().try_exists().map_err(|_| FAILED)? {
                 self.open_db()?;
             }
             if let Some(store) = &mut self.store {
@@ -394,7 +408,7 @@ impl Engine {
             rows,
             registered,
             connected,
-            error: self.fault,
+            error: self.fault || self.unknown_retention,
         })
     }
 
@@ -692,6 +706,44 @@ mod tests {
         assert_ne!(sites.target(browser(), 2000, true).unwrap(), current);
         assert!(sites.target(browser(), 6800, true).is_none());
         assert!(!sites.accept(event(88, Some("late.test"), 2200), 7000));
+    }
+
+    #[test]
+    fn missing_or_invalid_consent_cannot_prune_a_preexisting_database() {
+        let dir = std::env::temp_dir().join(format!(
+            "meerkat-screen-missing-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let t = now() - 400 * 86_400_000_i64;
+        let date = chrono::DateTime::from_timestamp_millis(t)
+            .unwrap()
+            .with_timezone(&Local)
+            .date_naive();
+        let start = date.pred_opt().unwrap().to_string();
+        let end = date.succ_opt().unwrap().to_string();
+        {
+            let mut store = Store::open(&dir.join("hours.sqlite3")).unwrap();
+            store.record(t - 1000, t, "test.exe", None).unwrap();
+            store.flush().unwrap();
+        }
+        for invalid in [false, true] {
+            if invalid {
+                fs::write(dir.join("consent.json"), b"{").unwrap();
+            }
+            let mut engine = Engine::open(dir.clone());
+            engine.tick().unwrap();
+            let report = engine.report(&start, &end).unwrap();
+            assert!(report.error && !report.prefs.enabled);
+            assert_eq!(report.prefs.retention_days, 730);
+            assert_eq!(report.rows.iter().map(|r| r.ms).sum::<i64>(), 1000);
+            if invalid {
+                engine.configure(Prefs::default()).unwrap();
+                assert!(engine.report(&start, &end).unwrap().rows.is_empty());
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

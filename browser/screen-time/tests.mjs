@@ -87,7 +87,7 @@ function fixture() {
     if (ms >= 2000) repeat.forEach((run) => run());
     await flush();
   }
-  async function ack(reply = { ok: true }, ms = 1) {
+  async function ack(reply = { ok: true, active: true }, ms = 1) {
     time += ms;
     ports.at(-1).onMessage.emit(reply);
     await flush();
@@ -136,6 +136,25 @@ test("browser opt-in and affirmative desktop handshake must precede any tab quer
   assert.equal(f.ports.length, 1);
   assert.equal(f.state.queries, 0);
   assert.ok(port.sent.every((frame) => frame.host === null));
+});
+
+test("locked, remote, idle or unknown console sends blank pings and resumes without reconnect", async () => {
+  const f = fixture();
+  const port = await f.enable();
+  for (const reply of [{ ok: true }, { ok: true, active: false }]) {
+    await f.ack(reply);
+    await f.advance(2000);
+    assert.equal(f.state.queries, 0);
+    assert.equal(port.sent.at(-1).host, null);
+  }
+  await f.ack();
+  assert.equal(f.state.queries, 1);
+  assert.equal(port.sent.at(-1).host, "inbox.example.org");
+  await f.ack({ ok: true, active: false });
+  await f.advance(2000);
+  assert.equal(f.state.queries, 1);
+  assert.equal(port.sent.at(-1).host, null);
+  assert.equal(port.closed, false);
 });
 
 test("sends only a hostname on acknowledgement and fresh heartbeats, clears on navigation", async () => {
@@ -228,7 +247,7 @@ test("suspension, revocation, host failure and long sleep end the session", asyn
 test("same-millisecond ack is deferred without replay or a future timestamp", async () => {
   const f = fixture();
   const port = await f.enable();
-  await f.ack({ ok: true }, 0);
+  await f.ack({ ok: true, active: true }, 0);
   assert.equal(port.sent.length, 1);
   await f.advance();
   assert.deepEqual(port.sent.at(-1), { host: "inbox.example.org", atMs: 100001 });
