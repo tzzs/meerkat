@@ -213,7 +213,7 @@ Open an issue for a bug or a feature request. Pull requests are welcome. Keep ea
 
 ## License
 
-Meerkat does not include a LICENSE file yet. Until one is added, all rights are reserved. Open an issue if you need a license for reuse.
+Meerkat is licensed under the [MIT License](LICENSE).
 
 ## Languages
 
