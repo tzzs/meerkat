@@ -1,9 +1,10 @@
+import { AppWindow, Bell, Headphones, Mic, MicOff, Speaker, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc } from "../lib/ipc";
 import { visibleSections } from "../lib/sections";
 import { useStore } from "../lib/store";
 import type { AudioEndpoint, AudioSession, AudioState } from "../lib/types";
-import { AppIcon, Card, Meter, Pill, Sections } from "./ui";
+import { AppIcon, Card, Pill, Sections } from "./ui";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 import { Slider } from "./ui/slider";
@@ -83,8 +84,10 @@ export function SoundTab() {
     );
   }
 
-  const outputs = audio.outputEndpoints;
-  const inputs = audio.inputEndpoints;
+  const byDefault = (a: AudioEndpoint, b: AudioEndpoint) => Number(b.isDefault) - Number(a.isDefault);
+  const outputs = [...audio.outputEndpoints].sort(byDefault);
+  const inputs = [...audio.inputEndpoints].sort(byDefault);
+  const sessions = [...audio.render].sort((a, b) => Number(b.active) - Number(a.active));
 
   return (
     <div className="stack">
@@ -94,32 +97,29 @@ export function SoundTab() {
           output: (
             <Card title={t("sound.output")} right={<Pill>{outputs.length}</Pill>}>
               <div className="mix-list">
-                <MixHead />
                 {outputs.map((endpoint) => (
                   <EndpointRow key={endpoint.id} endpoint={endpoint} hold={hold} />
                 ))}
                 {outputs.length === 0 && <p className="empty">{t("state.noData")}</p>}
               </div>
-              <p className="hint faint">{t("sound.persistHelp")}</p>
             </Card>
           ),
           apps: (
             <Card title={t("sound.apps")} right={<Pill>{audio.render.length}</Pill>}>
               <div className="mix-list">
-                <MixHead />
-                {audio.render.map((session) => (
+                {sessions.map((session) => (
                   <SessionRow key={`${session.id}-${session.pid}`} session={session} hold={hold} />
                 ))}
                 {audio.render.length === 0 && <p className="empty">{t("sound.noSessions")}</p>}
               </div>
+              <p className="hint faint">{t("sound.persistHelp")}</p>
             </Card>
           ),
           input: (
             <Card title={t("sound.input")} right={<Pill>{inputs.length}</Pill>}>
               <div className="mix-list">
-                {inputs.length > 0 && <MixHead />}
                 {inputs.map((endpoint) => (
-                  <EndpointRow key={endpoint.id} endpoint={endpoint} hold={hold} />
+                  <EndpointRow input key={endpoint.id} endpoint={endpoint} hold={hold} />
                 ))}
                 {inputs.length === 0 && audio.capture.length === 0 && <p className="empty">{t("state.noData")}</p>}
               </div>
@@ -128,7 +128,7 @@ export function SoundTab() {
                   <h4 className="section-title">{t("sound.micApps")}</h4>
                   <div className="mix-list">
                     {audio.capture.map((session) => (
-                      <CaptureRow key={`${session.id}-${session.pid}`} session={session} />
+                      <SessionRow key={`${session.id}-${session.pid}`} session={session} />
                     ))}
                   </div>
                 </div>
@@ -138,24 +138,6 @@ export function SoundTab() {
           ),
         }}
       />
-    </div>
-  );
-}
-
-/**
- * A level meter, deliberately not shaped like the volume slider next to it: no track,
- * no thumb, thinner, and the column is labelled. An unlabelled grey pill read as a
- * broken slider.
- */
-function MixHead() {
-  const { t } = useStore();
-  return (
-    <div className="mix-row mix-head" aria-hidden="true">
-      <span />
-      <span className="mix-label" />
-      <span>{t("sound.levelVolume")}</span>
-      <span />
-      <span className="mix-value">%</span>
     </div>
   );
 }
@@ -248,187 +230,115 @@ function useWriteCoalescer(write: (next: number) => Promise<unknown>): (next: nu
   };
 }
 
-/** The volume slider with the level inside it. */
-function Fader({
-  value,
-  peak,
-  label,
-  hold,
-  onInput,
-}: {
-  value: number;
-  peak: number;
-  label: string;
-  hold: Hold;
-  onInput: (next: number) => void;
-}) {
-  // Square-rooted because dB is logarithmic: a linear meter reads silent most of the day.
-  // Then scaled by the volume, because Core Audio reports the peak of the stream *before* the
-  // slider attenuates it — drawn unscaled, a device at 23% showed a level that ran past its own
-  // thumb, which reads as a control that is lying about its value.
-  const level = Math.min(1, Math.sqrt(Math.max(0, peak))) * Math.min(1, Math.max(0, value));
+function Level({ peak, name }: { peak: number | null; name: string }) {
+  const { t } = useStore();
+  const percent = peak == null ? null : Math.round(peak * 100);
   return (
-    <Slider
-      label={label}
-      min={0}
-      max={100}
-      step={1}
-      value={[Math.round(value * 100)]}
-      onValueChange={([next]) => onInput(next / 100)}
-      overlay={
-        <span
-          aria-hidden="true"
-          className="absolute inset-0 origin-left bg-accent transition-transform duration-[90ms] ease-linear"
-          style={{ transform: `scaleX(${level})` }}
-        />
-      }
-      {...hold}
-    />
+    <div className="mix-level">
+      <span>{t("sound.level")}</span>
+      {percent === null ? "—" : (
+        <span role="meter" aria-label={name + " " + t("sound.level")} aria-valuenow={percent}
+          aria-valuemin={0} aria-valuemax={100} aria-valuetext={percent + "%"}>
+          <span style={{ width: percent + "%" }} />
+        </span>
+      )}
+    </div>
   );
 }
 
-function EndpointRow({
-  endpoint,
-  hold,
-}: {
-  endpoint: AudioEndpoint;
+function Controls({ source, name, hold, write, input = false }: {
+  source: AudioEndpoint | AudioSession;
+  name: string;
   hold: Hold;
+  write: (value: number, muted: boolean) => Promise<string | null>;
+  input?: boolean;
 }) {
   const { t } = useStore();
-  const volume = useOptimisticVolume(endpoint.volume);
-  const mute = useOptimisticMute(endpoint.muted);
+  const volume = useOptimisticVolume(source.volume);
+  const mute = useOptimisticMute(source.muted);
   const [failure, showFailure] = useTransientMessage();
-  // A refused write has not changed anything, so the row goes back to what Windows reports and
-  // says why, instead of leaving a thumb or a switch where nothing took effect.
   const refused = (error: string | null) => {
     if (error === null) return;
     volume.clear();
     mute.clear();
     showFailure(error);
   };
-  const send = useWriteCoalescer(async (next) => {
-    refused(await ipc.audioSetEndpoint(endpoint.id, next, mute.shown));
-  });
-  const muteLabel = mute.shown ? t("sound.unmuteAction") : t("sound.muteAction");
+  const send = useWriteCoalescer(async (next) => refused(await write(next, mute.shown)));
+  const label = t(mute.shown ? "sound.unmuteAction" : "sound.muteAction") + " · " + name;
+  const Icon = input ? (mute.shown ? MicOff : Mic) : (mute.shown ? VolumeX : Volume2);
+  const percent = Math.round(volume.shown * 100);
+  return (
+    <>
+      <Level peak={source.peak} name={name} />
+      {source.controlsAvailable ? (
+        <>
+          <Slider
+            label={name + " · " + t(input ? "sound.gain" : "sound.volume")}
+            min={0} max={100} step={1} value={[percent]}
+            onValueChange={([next]) => {
+              volume.setLocal(next / 100);
+              send(next / 100);
+            }}
+            {...hold}
+          />
+          <span className="mix-value num">{percent}%</span>
+          <Hint label={label}>
+            <Button variant="mute" on={mute.shown} aria-label={label} aria-pressed={mute.shown}
+              onClick={() => {
+                const next = !mute.shown;
+                mute.set(next);
+                void write(volume.shown, next).then(refused);
+              }}>
+              <Icon size={17} aria-hidden />
+            </Button>
+          </Hint>
+        </>
+      ) : <span className="mix-readonly hint faint">{t("sound.readOnly")}</span>}
+      <RowFailure message={failure} />
+    </>
+  );
+}
+
+function EndpointRow({ endpoint, hold, input = false }: {
+  endpoint: AudioEndpoint;
+  hold: Hold;
+  input?: boolean;
+}) {
+  const { t } = useStore();
+  const name = endpoint.friendlyName;
+  const Icon = input ? Mic : /headphones?|headset|耳机|耳麦/i.test(name) ? Headphones : Speaker;
   return (
     <div className="mix-row">
-      <span className="mono-avatar" aria-hidden="true" />
+      <span className="mix-icon" aria-hidden><Icon size={18} /></span>
       <span className="mix-name">
-        <span className="mix-label">{endpoint.friendlyName}</span>
+        <span className="mix-label" title={name}>{name}</span>
         {endpoint.isDefault && <Pill tone="accent">{t("sound.default")}</Pill>}
       </span>
-      <Fader
-        value={volume.shown}
-        peak={endpoint.peak}
-        label={t("sound.master")}
-        hold={hold}
-        onInput={(next) => {
-          volume.setLocal(next);
-          send(next);
-        }}
-      />
-      <Hint label={muteLabel}>
-        <Button
-          variant="mute"
-          on={mute.shown}
-          aria-label={muteLabel}
-          aria-pressed={mute.shown}
-          onClick={() => {
-            // The volume sent is the one on the slider, which is not the polled one while a
-            // drag is still being written.
-            const next = !mute.shown;
-            mute.set(next);
-            void ipc.audioSetEndpoint(endpoint.id, volume.shown, next).then(refused);
-          }}
-        >
-          {mute.shown ? "⊘" : "♪"}
-        </Button>
-      </Hint>
-      <span className="mix-value num">{Math.round(volume.shown * 100)}%</span>
-      <RowFailure message={failure} />
+      <Controls source={endpoint} name={name} input={input} hold={hold}
+        write={(value, muted) => ipc.audioSetEndpoint(endpoint.id, value, muted)} />
     </div>
   );
 }
 
-/** Read-only microphone usage row: Windows exposes active capture apps and level, not per-app input gain. */
-function CaptureRow({ session }: { session: AudioSession }) {
+function SessionRow({ session, hold }: { session: AudioSession; hold?: Hold }) {
   const { t, snapshot } = useStore();
   const owner = snapshot?.apps.find((app) => app.pids.includes(session.pid));
   const name = owner?.name?.trim() || session.displayName?.trim() || t("label.pidName", { pid: session.pid });
-  const level = Math.min(1, Math.sqrt(Math.max(0, session.peak)));
+  const capture = session.role === "capture" || !hold;
   return (
-    <div className={`mix-row mix-capture-row ${session.active ? "" : "inactive"}`}>
-      <AppIcon name={name} seed={String(session.pid)} exePath={owner?.exePath || undefined} />
+    <div className={capture ? "mix-row mix-capture-row" : "mix-row"}>
+      <span className="mix-icon" aria-hidden>
+        {session.displayName === "System Sounds" ? <Bell size={18} /> :
+          <AppIcon name={name} seed={String(session.pid)} exePath={owner?.exePath || undefined}
+            pid={session.pid} fallback={<AppWindow size={18} />} />}
+      </span>
       <span className="mix-name">
-        <span className="mix-label">{name}</span>
+        <span className="mix-label" title={name}>{name}</span>
         {!session.active && <Pill>{t("label.standby")}</Pill>}
       </span>
-      <div className="row-meter" aria-hidden="true">
-        <Meter ratio={level} color="var(--accent)" />
-      </div>
-    </div>
-  );
-}
-
-function SessionRow({
-  session,
-  hold,
-}: {
-  session: AudioSession;
-  hold: Hold;
-}) {
-  const { t, snapshot } = useStore();
-  // Core Audio names a session after its executable; the grouping already knows the app
-  // the user actually sees, so prefer that over `deltaforceclient-win64-shipping.exe`.
-  const owner = snapshot?.apps.find((app) => app.pids.includes(session.pid));
-  const name = owner?.name?.trim() || session.displayName?.trim() || t("label.pidName", { pid: session.pid });
-  const volume = useOptimisticVolume(session.volume);
-  const mute = useOptimisticMute(session.muted);
-  const [failure, showFailure] = useTransientMessage();
-  const refused = (error: string | null) => {
-    if (error === null) return;
-    volume.clear();
-    mute.clear();
-    showFailure(error);
-  };
-  const send = useWriteCoalescer(async (next) => {
-    refused(await ipc.audioSetVolume(session.role, session.id, session.pid, next, mute.shown));
-  });
-  const muteLabel = mute.shown ? t("sound.unmuteAction") : t("sound.muteAction");
-  return (
-    <div className={`mix-row ${session.active ? "" : "inactive"}`}>
-      <AppIcon name={name} seed={String(session.pid)} exePath={owner?.exePath || undefined} />
-      <span className="mix-name">
-        <span className="mix-label">{name}</span>
-        {!session.active && <Pill>{t("label.standby")}</Pill>}
-      </span>
-      <Fader
-        value={volume.shown}
-        peak={session.peak}
-        label={`${t("sound.master")} ${name}`}
-        hold={hold}
-        onInput={(next) => {
-          volume.setLocal(next);
-          send(next);
-        }}
-      />
-      <Hint label={muteLabel}>
-        <Button
-          variant="mute"
-          on={mute.shown}
-          aria-label={muteLabel}
-          aria-pressed={mute.shown}
-          onClick={() => {
-            const next = !mute.shown;
-            mute.set(next);
-            void ipc.audioSetVolume(session.role, session.id, session.pid, volume.shown, next).then(refused);
-          }}
-        >
-          {mute.shown ? "⊘" : "♪"}
-        </Button>
-      </Hint>
-      <span className="mix-value num">{Math.round(volume.shown * 100)}%</span>
-      <RowFailure message={failure} />
+      {capture ? <span className="hint faint">{t("sound.session")}</span> :
+        <Controls source={session} name={name} hold={hold}
+          write={(value, muted) => ipc.audioSetVolume(session.role, session.id, session.pid, value, muted)} />}
     </div>
   );
 }

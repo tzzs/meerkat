@@ -524,6 +524,7 @@ function loadIcon(
  * A program's own icon, with the initial behind it when extraction failed.
  */
 export const AppIcon = memo(function AppIcon({
+  fallback,
   name,
   seed,
   exePath,
@@ -535,6 +536,7 @@ export const AppIcon = memo(function AppIcon({
   exePath?: string;
   pid?: number;
   hwnd?: number;
+  fallback?: ReactNode;
 }) {
   const { t } = useStore();
   const tier = iconTierFor(useDevicePixelRatio());
@@ -563,9 +565,11 @@ export const AppIcon = memo(function AppIcon({
     };
   }, [key, exePath, tier, pid, hwnd]);
 
+  const view = iconView(exePath ? reply : { status: "unsupported" });
+  if (fallback && view.kind !== "image") return fallback;
   return (
     <IconFace
-      view={iconView(exePath ? reply : { status: "unsupported" })}
+      view={view}
       name={name}
       seed={seed}
       t={t}

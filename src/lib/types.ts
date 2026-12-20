@@ -556,7 +556,8 @@ export interface AudioEndpoint {
   friendlyName: string;
   volume: number;
   muted: boolean;
-  peak: number;
+  peak: number | null;
+  controlsAvailable: boolean;
   isDefault: boolean;
 }
 
@@ -567,7 +568,8 @@ export interface AudioSession {
   displayName: string;
   volume: number;
   muted: boolean;
-  peak: number;
+  peak: number | null;
+  controlsAvailable: boolean;
   active: boolean;
   role: AudioRole;
 }
