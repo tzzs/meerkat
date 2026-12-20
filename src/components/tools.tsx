@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Bluetooth, FolderOpen, Gauge, RefreshCw, RotateCcw, Search, Shield, ShieldCheck, Trash2, Volume2 } from "lucide-react";
+import { ArrowLeft, Bluetooth, Clock3, FolderOpen, Gauge, RefreshCw, RotateCcw, Search, Shield, ShieldCheck, Trash2, Volume2 } from "lucide-react";
 import { ipc, listenEvent } from "../lib/ipc";
 import { subscribe } from "../lib/subscribe";
 import {
@@ -22,12 +22,13 @@ import { Card, Pill } from "./ui";
 import { Dialog, DialogActions, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
-type ToolId = "sound" | "bluetooth" | "perf" | "startup";
+type ToolId = "screen" | "sound" | "bluetooth" | "perf" | "startup";
 
 const TOOL_ICONS: Record<ToolId, ReactNode> = {
   sound: <Volume2 size={22} strokeWidth={1.8} />,
   bluetooth: <Bluetooth size={22} strokeWidth={1.8} />,
   perf: <Gauge size={22} strokeWidth={1.8} />,
+  screen: <Clock3 size={22} strokeWidth={1.8} />,
   startup: <ShieldCheck size={22} strokeWidth={1.8} />,
 };
 
@@ -35,6 +36,7 @@ const TOOLS: Array<{ id: ToolId; name: Key; description: Key }> = [
   { id: "sound", name: "tools.sound.name", description: "tools.sound.description" },
   { id: "bluetooth", name: "tools.bluetooth.name", description: "tools.bluetooth.description" },
   { id: "perf", name: "tools.perf.name", description: "tools.perf.description" },
+  { id: "screen", name: "tools.screen.name", description: "tools.screen.description" },
   { id: "startup", name: "tools.startup.name", description: "tools.startup.description" },
 ];
 

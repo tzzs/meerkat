@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Meerkat Screen Time",
+  "version": "1.0.0",
+  "description": "Opt in to local website screen time in Meerkat. Shares only the focused HTTP(S) hostname with the desktop app.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAk9TN1vJYGRR+TQ456sAoHXCe5WXQgVLkKcSQBNtzvaxdFG0pSFgH+0Nd5C1ICrHNBNIiiVkRIL6AhHqgnVtN26tXozttzaJaGK6UoKUGQiok7FrgTdsXCXglVJiKLifeFve9vhy7s1yTyhWFuBGF8HOCPrLlDsMmHRUO4t0DQl1GPfRuUE8kP6iZ89mnCrkJCOtfWm3ZAouEUPBN6F3/+rVrwl3xC+Q1nY1vBp+gkLx7e3Z7JsAyXthnBMllc+2Y/EBgm0LX2kIy7Cc+bW9ebTQAFv17DaSj+E8i/V6vVTSxt5YGs8HCeeC7uJtTV+6NYd1oMma+fLVBOzWIAYrGRQIDAQAB",
+  "incognito": "not_allowed",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "optional_permissions": [
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Meerkat Screen Time",
+    "default_popup": "popup.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}

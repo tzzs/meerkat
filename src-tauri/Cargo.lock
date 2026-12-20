@@ -2093,6 +2093,7 @@ name = "meerkat"
 version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "image",
  "meerkat-startup-consent",
  "rusqlite",
@@ -2105,6 +2106,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-winrt-notification",
  "windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

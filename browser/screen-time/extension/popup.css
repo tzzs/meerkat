@@ -1,0 +1,22 @@
+html {
+  color-scheme: light dark;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+body {
+  margin: 16px;
+  width: 280px;
+}
+h1 {
+  margin: 0;
+  font-size: 17px;
+}
+#status { font-weight: 600; }
+button {
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+button:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
