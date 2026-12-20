@@ -130,6 +130,8 @@ pub struct GpuAdapter {
     pub shared_used_bytes: Option<u64>,
     pub temperature_c: Option<f64>,
     pub fan_percent: Option<f64>,
+    #[serde(default)]
+    pub fan_target_rpm: Vec<Option<u32>>,
     pub power_watts: Option<f64>,
     pub utilization_percent: Option<f64>,
 }
@@ -223,7 +225,46 @@ pub struct SensorReading {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HardwareReading {
+    pub id: String,
+    pub label: String,
+    pub value: f64,
+    pub cpu: bool,
+    pub board: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LibreState {
+    #[default]
+    Off,
+    Connecting,
+    Ready,
+    Empty,
+    Unauthorized,
+    Failed,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibreReadings {
+    pub state: LibreState,
+    pub received_at_ms: Option<u64>,
+    pub temperatures: Vec<HardwareReading>,
+    pub fans: Vec<HardwareReading>,
+}
+
+impl LibreReadings {
+    pub fn empty(state: LibreState) -> Self {
+        Self { state, ..Self::default() }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TemperatureMetric {
+    #[serde(default)]
+    pub libre: LibreReadings,
     pub cpu_celsius: Option<f64>,
     pub gpu_celsius: Option<f64>,
     pub hottest: Option<f64>,

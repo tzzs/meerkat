@@ -224,6 +224,7 @@ pub struct Settings {
     #[serde(default = "legacy_version")]
     pub version: u32,
     pub language: Language,
+    pub libre_hardware_monitor: bool,
     pub temperature_unit: TemperatureUnit,
     pub network_unit: NetworkUnit,
     pub storage_unit: StorageUnit,
@@ -286,6 +287,7 @@ impl Default for Settings {
         Self {
             version: SETTINGS_VERSION,
             language: Language::Auto,
+            libre_hardware_monitor: false,
             temperature_unit: TemperatureUnit::Celsius,
             network_unit: NetworkUnit::Bytes,
             storage_unit: StorageUnit::Decimal,
@@ -569,6 +571,10 @@ impl SettingsStore {
             crate::diag::warn("settings: could not keep a copy of the old file, so it is left as it is");
         }
         settings
+    }
+
+    pub fn libre_enabled(&self) -> bool {
+        self.current.read().unwrap_or_else(|p| p.into_inner()).libre_hardware_monitor
     }
 
     pub fn get(&self) -> Settings {

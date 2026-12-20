@@ -379,7 +379,7 @@ fn spawn_sampler(app: AppHandle) {
             // synchronously pounds NTFS or slow network shares on every tick.
             let mut dir_cache = DirExistsCache::new();
             loop {
-                let mut snapshot = sampler.sample();
+                let mut snapshot = sampler.sample(state.settings.libre_enabled());
                 let elapsed = last_sample.elapsed().as_secs_f64();
                 last_sample = std::time::Instant::now();
                 // Read after the sampling, which takes a while, so a setting that was saved in

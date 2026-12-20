@@ -16,6 +16,7 @@ export const fallbackSettings: Settings = {
   storageUnit: "decimal",
   cpuScale: "perMachine",
   theme: "auto",
+  libreHardwareMonitor: false,
   showSystemAppsInLists: true,
   openWindowOn: "overview",
   startAtLogin: true,
