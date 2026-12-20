@@ -18,6 +18,9 @@ import { BluetoothTab } from "./components/bluetooth";
 import { AppDetailSheet } from "./components/app-detail";
 import { HistoryTab } from "./components/history";
 import { PerfTab } from "./components/perf";
+import { ScreenTime } from "./components/ScreenTime";
+import { screenTime, type ScreenPrefs } from "./lib/screenTime";
+import { Clock3 } from "lucide-react";
 import { StartupManager, ToolsTab } from "./components/tools";
 
 /** The hue each tab wears in the bar's dot and, when it is on screen, its fill. */
@@ -66,7 +69,21 @@ export default function App() {
   latest.current = snapshot;
   const [search, setSearch] = useState("");
   const [page, setPage] = useState<null | "general" | "layout" | "about">(null);
-  const [toolPage, setToolPage] = useState<null | "startup">(null);
+  const [toolPage, setToolPage] = useState<null | "startup" | "screen">(null);
+  const [screenPrefs, setScreenPrefs] = useState<ScreenPrefs | null>(null);
+  useEffect(() => {
+    if (!ipc.enabled) return;
+    let seq = 0;
+    const sync = () => {
+      const request = ++seq;
+      void screenTime.status().then((prefs) => {
+        if (request === seq) setScreenPrefs(prefs);
+      }).catch(() => {});
+    };
+    sync();
+    window.addEventListener("screen-prefs-changed", sync);
+    return () => { seq++; window.removeEventListener("screen-prefs-changed", sync); };
+  }, []);
   const [maximized, setMaximized] = useState(false);
   const [perfStatus, setPerfStatus] = useState<PerfStatus | null>(null);
   const wasPerfActive = useRef<boolean | null>(null);
@@ -198,6 +215,7 @@ export default function App() {
         if (event.defaultPrevented || pendingQuit) return;
         if (toolPage) {
           setToolPage(null);
+          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-tool="' + toolPage + '"]')?.focus());
           return;
         }
         if (page) setPage(null);
@@ -282,6 +300,14 @@ export default function App() {
           {summary}
         </span>
         <span className="spacer" data-tauri-drag-region />
+        {screenPrefs?.enabled && (
+          <Hint label={t(screenPrefs.paused ? "tools.screen.paused" : "tools.screen.active")}>
+            <Button variant="tool" aria-label={t(screenPrefs.paused ? "tools.screen.paused" : "tools.screen.active")}
+              onClick={() => { setPage(null); setTab("tools"); setToolPage("screen"); }}>
+              <Clock3 size={16} aria-hidden />{screenPrefs.paused ? "Ⅱ" : "•"}
+            </Button>
+          </Hint>
+        )}
         {perfTarget && (
           <Hint label={t("perf.recordingBadge", { target: perfTarget })}>
             <button
@@ -436,7 +462,12 @@ export default function App() {
               <PerfTab />
             </TabsContent>
             <TabsContent value="tools">
-              {toolPage === "startup" ? (
+              {toolPage === "screen" ? (
+                <ScreenTime onBack={() => {
+                  setToolPage(null);
+                  requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-tool="screen"]')?.focus());
+                }} />
+              ) : toolPage === "startup" ? (
                 <StartupManager onBack={() => {
                   setToolPage(null);
                   requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-tool="startup"]')?.focus());
@@ -444,7 +475,7 @@ export default function App() {
               ) : (
                 <ToolsTab
                   onOpenTool={(tool) => {
-                    if (tool === "startup") setToolPage("startup");
+                    if (tool === "startup" || tool === "screen") setToolPage(tool);
                     else setTab(tool);
                   }}
                 />

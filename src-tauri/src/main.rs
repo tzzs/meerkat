@@ -25,6 +25,10 @@ mod nvml;
 mod perf;
 mod quit;
 mod rules;
+mod screen_browser;
+mod screen_foreground;
+mod screen_store;
+mod screen_time;
 mod settings;
 mod startup;
 mod stormap;
@@ -48,6 +52,9 @@ use crate::settings::SettingsStore;
 use crate::tray::TrayManager;
 
 fn main() -> tauri::Result<()> {
+    if let Some(code) = screen_browser::run_if_host() {
+        std::process::exit(code);
+    }
     // Before anything that can fail: this is a build with no console, and a Meerkat that does not
     // start (no WebView2 runtime is the usual reason) has nowhere else to say why.
     diag::init_early(toast::AUMID);
@@ -129,6 +136,11 @@ fn run() -> tauri::Result<()> {
             ipc::perf_sessions,
             ipc::perf_report,
             ipc::perf_delete,
+            screen_time::screen_report,
+            screen_time::screen_status,
+            screen_time::screen_configure,
+            screen_time::screen_clear,
+            screen_time::screen_extension,
             startup::startup_list,
             startup::startup_set_enabled,
             startup::startup_delete,
@@ -188,6 +200,11 @@ fn run() -> tauri::Result<()> {
             toast::register(&app_data);
             let settings = SettingsStore::open(&app_data);
             let initial = settings.get();
+            // Separate non-roaming, user-local data. Never expose this store in the sampler snapshot.
+            let screen_dir = app.path().app_local_data_dir()?.join("screen-time");
+            #[cfg(debug_assertions)]
+            let screen_dir = std::env::var_os("MEERKAT_DATA_DIR").map(|dir| std::path::PathBuf::from(dir).join("screen-time")).unwrap_or(screen_dir);
+            app.manage(screen_time::Service::new(screen_dir));
             app.manage(AppState {
                 latest: RwLock::new(None),
                 settings,
@@ -268,6 +285,7 @@ fn run() -> tauri::Result<()> {
 /// The history is written out here. It is otherwise saved on a timer, so without this the minute
 /// and the hour in progress, and everything since the last save, went with the process.
 fn on_exit(app: &AppHandle) {
+    if let Some(service) = app.try_state::<screen_time::Service>() { service.stop(); }
     keepawake::release();
     if let Some(state) = app.try_state::<AppState>() {
         // A poisoned lock is still the data: losing the history because a thread panicked

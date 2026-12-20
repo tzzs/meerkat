@@ -45,7 +45,7 @@ Record one app or the foreground window while you play or work. Ctrl+Alt+P toggl
 
 ### Tools and startup items
 
-Tools opens the sound mixer, Bluetooth, performance sessions, and a startup manager. The manager reads the current user's Run key, both all-users Run views, and both Startup folders. It can disable, enable, delete, and restore entries. Registry values are kept in `startup-backups.json`, and shortcut files are copied or renamed so they can be restored. Risk labels report observed facts only.
+Tools opens the sound mixer, Bluetooth, performance sessions, Screen Time, and a startup manager. The manager reads the current user's Run key, both all-users Run views, and both Startup folders. It can disable, enable, delete, and restore entries. Registry values are kept in `startup-backups.json`, and shortcut files are copied or renamed so they can be restored. Risk labels report observed facts only.
 
 ### AI assistants
 
@@ -94,7 +94,15 @@ Connected devices list the battery each one reports through the standard Battery
 
 ### Tools center
 
-Open Tools in the tab bar or press Ctrl+0. The cards open the sound mixer, Bluetooth, performance sessions, and startup items. Escape or the back arrow returns to the cards.
+Open Tools in the tab bar or press Ctrl+0. The cards open the sound mixer, Bluetooth, performance sessions, Screen Time, and startup items. Escape or the back arrow returns to the cards.
+
+### Screen Time
+
+Open **Tools → Screen Time**. Recording starts only after you choose **Start recording apps**. Compare days, Monday-based weeks, calendar months, and years. The annual review highlights the busiest recorded day and the most-used app and site. The active-day average excludes days with no samples.
+
+The [optional Chrome or Edge extension](browser/screen-time/README.md) needs separate approval in Meerkat and in the browser. Use one profile per browser. Verified foreground website time is already part of browser time. Known browsers without a confirmed public site are skipped. The desktop sampler sees the foreground executable name and idle duration. It does not inspect input, window titles, pages or history.
+
+Use **Data & privacy** to change the scope and retention, clear websites while keeping app totals, or clear everything. Pause before clearing to prevent new samples. Turning off recording retains existing totals until they expire. See [measurement and privacy details](docs/screen-time.md).
 
 ### Startup items
 
@@ -121,6 +129,8 @@ All-users entries can need administrator rights. Windows returns an access error
 No for normal use. Meerkat runs as the signed-in user and never elevates itself. All-users startup entries may need administrator rights. Windows then returns an access error and Meerkat changes nothing.
 
 ### Where does Meerkat store my data?
+
+Screen Time uses the separate non-roaming folder `%LOCALAPPDATA%\com.tzz.meerkat\screen-time`. Other app data follows.
 
 `%APPDATA%\com.tzz.meerkat\`.
 

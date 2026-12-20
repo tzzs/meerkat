@@ -11,6 +11,7 @@ rust-version = "1.85"
 machine-consent = []
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 meerkat-startup-consent = { path = "consent", features = ["launcher"] }
 tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 # Toasts are sent straight to WinRT under Meerkat's own AppUserModelID (src/toast.rs). The
@@ -33,11 +34,26 @@ sysinfo = { version = "0.39", default-features = false, features = ["system", "d
 # every flush can carry.
 rusqlite = { version = "0.40", features = ["bundled"] }
 
+[dependencies.windows-sys]
+version = "0.61.2"
+features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Pipes",
+  "Win32_System_IO", "Win32_System_Registry", "Win32_System_WindowsProgramming",
+  "Win32_System_Console", "Win32_System_Com", "Win32_UI_Shell",
+  "Win32_Security_WinTrust", "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip",
+]
+
 [dependencies.windows]
 version = "0.62"
 features = [
   "Win32_Foundation",
   "Win32_Globalization",
+  "Win32_System_Kernel",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_Power",
   "Win32_System_Performance",
   "Win32_Graphics_Dxgi",

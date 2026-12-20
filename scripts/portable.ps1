@@ -27,6 +27,10 @@ $stage = Join-Path $out "Meerkat"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item $files -Destination $stage
+# The companion is available to load manually. Packaging never registers it.
+$companion = Join-Path $stage "browser/screen-time"
+New-Item -ItemType Directory -Path $companion -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $root "browser/screen-time/extension") -Destination $companion -Recurse
 
 $zip = Join-Path $out "Meerkat-$version-portable-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
