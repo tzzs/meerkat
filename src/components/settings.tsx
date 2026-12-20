@@ -294,6 +294,9 @@ function General({ settings, save }: { settings: Settings; save: (s: Settings) =
           (v) => set("theme", v),
         )}
       </Row>
+      <Row label="LibreHardwareMonitor" hint={t("temperature.libreHelp")}>
+        {toggle(settings.libreHardwareMonitor, (v) => set("libreHardwareMonitor", v))}
+      </Row>
       <Row label={t("settings.showSystemApps")}>{toggle(settings.showSystemAppsInLists, (v) => set("showSystemAppsInLists", v))}</Row>
       <Row label={t("settings.openWindowOn")}>
         {select(openWindowValue, openWindowOptions, (v) => set("openWindowOn", v))}

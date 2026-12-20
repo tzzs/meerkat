@@ -1391,6 +1391,11 @@ function ThermalReadings() {
   const { snapshot, t, units } = useStore();
   if (!snapshot) return null;
   const { temperature, gpu, machine, takenAtMs } = snapshot;
+  const libre = temperature.libre;
+  const cpu = libre?.temperatures.filter((s) => s.cpu) ?? [];
+  const board = libre?.temperatures.filter((s) => s.board) ?? [];
+  const libreSource = (id: string) => "LibreHardwareMonitor · " + id.split("/").slice(0, -2).join("/");
+  const status = t(`temperature.libre.${libre?.state ?? "off"}`);
   const missing = t("temperature.noReading");
   const degrees = (value: number | null) => value == null ? missing : formatTemp(value, units);
   const row = (name: string, source: string, value: string) => (
@@ -1410,15 +1415,25 @@ function ThermalReadings() {
   return (
     <>
       <Card title={t("metric.temperature")} tone={TONE.temperature}>
-        {row(machine.chipName, "CPU · Windows", degrees(temperature.cpuCelsius))}
+        {cpu.length > 0 ? cpu.map((s) => (
+          <div key={s.id}>{row(s.label, libreSource(s.id), degrees(s.value))}</div>
+        )) : row(machine.chipName, "CPU · Windows", degrees(temperature.cpuCelsius))}
+        {board.length > 0 ? board.map((s) => (
+          <div key={s.id}>{row(s.label, t("temperature.motherboard") + " · " + libreSource(s.id), degrees(s.value))}</div>
+        )) : row(t("temperature.motherboard"), "LibreHardwareMonitor", missing)}
         {adapters.map((a) => (
           <div key={a.index}>{row(a.name, a.temperatureC == null ? "GPU" : source(a), degrees(a.temperatureC))}</div>
         ))}
         {!adapters.some((a) => a.temperatureC != null) && (temperature.gpuCelsius != null || !adapters.length) &&
           row("GPU", "Windows", degrees(temperature.gpuCelsius))}
         {temperature.sensors.map((sensor, index) => (
-          <div key={sensor.id + index}>{row(sensor.label || sensor.id, "Windows · " + sensor.id, degrees(sensor.celsius))}</div>
+          <div key={sensor.id + index}>{row(sensor.label || sensor.id, sensor.id.startsWith("zone:") ? t("temperature.zone") : "Windows · " + sensor.id, degrees(sensor.celsius))}</div>
         ))}
+        <p className="hint faint mt-3">LibreHardwareMonitor · {status}
+          {libre?.receivedAtMs != null && " · " + t("temperature.received", {
+            time: new Date(libre.receivedAtMs).toLocaleTimeString(units.locale),
+          })}
+        </p>
         <p className="hint faint mt-3">{t("temperature.sample", {
           time: new Date(takenAtMs).toLocaleTimeString(units.locale),
         })}</p>
@@ -1430,7 +1445,15 @@ function ThermalReadings() {
               a.fanPercent == null ? missing : formatPercent(a.fanPercent, units.locale, 0))}
           </div>
         ))}
-        {row(t("temperature.board"), t("temperature.unsupported"), missing)}
+        {adapters.map((a) => a.fanTargetRpm?.map((rpm, i) => rpm == null ? null : (
+          <div key={a.index + "-" + i}>
+            {row(a.name + " · " + t("temperature.target", { count: i + 1 }), source(a), rpm + " RPM")}
+          </div>
+        )))}
+        {libre?.fans.map((fan) => (
+          <div key={fan.id}>{row(fan.label, libreSource(fan.id), fan.value + " RPM")}</div>
+        ))}
+        {!libre?.fans.some((fan) => fan.board) && row(t("temperature.board"), "LibreHardwareMonitor", missing)}
         <p className="hint faint mt-3">{t("temperature.fanHelp")}</p>
       </Card>
     </>

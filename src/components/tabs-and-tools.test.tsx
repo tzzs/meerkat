@@ -349,9 +349,31 @@ describe("Thermal readings", () => {
     expect(screen.getByText("44°C")).toBeTruthy();
     expect(screen.getAllByText("Card A")).toHaveLength(2);
     expect(screen.getByText("0%")).toBeTruthy();
-    expect(screen.getAllByText("No reading")).toHaveLength(cpuCelsius ? 2 : 3);
+    expect(screen.getAllByText("No reading")).toHaveLength(cpuCelsius ? 3 : 4);
     expect(Boolean(screen.queryByText("61°C"))).toBe(cpuCelsius !== null);
     expect(screen.queryByText("Hottest")).toBeNull();
+  });
+
+  it("separates CPU package, board sensors, stopped fans and NVML targets", async () => {
+    const sample = makeSnapshot();
+    const cpu = { id: "/intelcpu/0/temperature/12", label: "CPU Package", value: 49, board: false, cpu: true };
+    const board = { id: "/lpc/demo/0/temperature/1", label: "Board sensor", value: 36, board: true, cpu: false };
+    sample.temperature.libre = {
+      state: "ready", receivedAtMs: Date.now(), temperatures: [cpu, board],
+      fans: [{ ...board, id: "/lpc/demo/0/fan/1", label: "Fan #1", value: 0 }],
+    };
+    sample.gpu.adapters = [{ index: 0, name: "Card A", temperatureC: 50, fanPercent: 25,
+      fanTargetRpm: [null, 805], powerWatts: null, dedicatedTotalBytes: null, dedicatedUsedBytes: null,
+      sharedUsedBytes: null, utilizationPercent: null }];
+    mockIpc.snapshot.mockResolvedValue(sample);
+    renderWithProviders(<BatteryTab />);
+    await screen.findByText("CPU Package");
+    expect(screen.getByText("49°C")).toBeTruthy();
+    expect(screen.getByText("36°C")).toBeTruthy();
+    expect(screen.getByText("0 RPM")).toBeTruthy();
+    expect(screen.getByText("805 RPM")).toBeTruthy();
+    expect(screen.getByText(/Fan 2 target/)).toBeTruthy();
+    expect(screen.queryByText(/Fan 1 target/)).toBeNull();
   });
 
   it("does not invent readings or a trend across isolated buckets", async () => {

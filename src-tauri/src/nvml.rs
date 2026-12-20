@@ -14,13 +14,14 @@ use std::time::{Duration, Instant};
 
 use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 
 #[derive(Clone, Debug)]
 pub struct NvmlDevice {
     pub name: String,
     pub temperature_c: Option<f32>,
     pub fan_percent: Option<f32>,
+    pub fan_target_rpm: Vec<Option<u32>>,
     pub power_watts: Option<f32>,
     /// Dedicated video memory in use. DXGI's own counter stays at zero on NVIDIA
     /// drivers, so this is the only real figure for it.
@@ -43,6 +44,10 @@ type HandleByIndexFn = unsafe extern "system" fn(u32, *mut DeviceHandle) -> Nvml
 type DeviceNameFn = unsafe extern "system" fn(DeviceHandle, *mut c_char, u32) -> NvmlReturn;
 type TemperatureFn = unsafe extern "system" fn(DeviceHandle, u32, *mut u32) -> NvmlReturn;
 type FanSpeedFn = unsafe extern "system" fn(DeviceHandle, *mut u32) -> NvmlReturn;
+// nvmlFanSpeedInfo_v1_t from nvml.h. RPM here is the driver target, not a tachometer.
+#[repr(C)]
+struct FanInfo { version: u32, fan: u32, speed: u32 }
+type FanRpmFn = unsafe extern "system" fn(DeviceHandle, *mut FanInfo) -> NvmlReturn;
 type PowerUsageFn = unsafe extern "system" fn(DeviceHandle, *mut u32) -> NvmlReturn;
 type MemoryFn = unsafe extern "system" fn(DeviceHandle, *mut NvmlMemory) -> NvmlReturn;
 
@@ -127,7 +132,7 @@ pub fn devices() -> Option<Vec<NvmlDevice>> {
 impl Open {
     unsafe fn start() -> Option<Self> {
         let path = to_wide("nvml.dll");
-        let module = unsafe { LoadLibraryW(PCWSTR(path.as_ptr())) }.ok()?;
+        let module = unsafe { LoadLibraryExW(PCWSTR(path.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
         let Some(api) = (unsafe { Api::resolve(module) }) else {
             let _ = unsafe { FreeLibrary(module) };
             return None;
@@ -153,6 +158,8 @@ struct Api {
     device_name: Option<DeviceNameFn>,
     temperature: Option<TemperatureFn>,
     fan_speed: Option<FanSpeedFn>,
+    fan_count: Option<FanSpeedFn>,
+    fan_rpm: Option<FanRpmFn>,
     power_usage: Option<PowerUsageFn>,
     memory: Option<MemoryFn>,
 }
@@ -178,6 +185,8 @@ impl Api {
             device_name: lookup(module, &[b"nvmlDeviceGetName\0"]),
             temperature: lookup(module, &[b"nvmlDeviceGetTemperature\0"]),
             fan_speed: lookup(module, &[b"nvmlDeviceGetFanSpeed\0"]),
+            fan_count: lookup(module, &[b"nvmlDeviceGetNumFans\0"]),
+            fan_rpm: lookup(module, &[b"nvmlDeviceGetFanSpeedRPM\0"]),
             power_usage: lookup(module, &[b"nvmlDeviceGetPowerUsage\0"]),
             memory: lookup(module, &[b"nvmlDeviceGetMemoryInfo\0"]),
         })
@@ -202,6 +211,7 @@ impl Api {
                 name: self.read_name(handle),
                 temperature_c: self.read_temperature(handle),
                 fan_percent: self.read_fan_speed(handle),
+                fan_target_rpm: self.fan_targets(handle),
                 power_watts: self.read_power_usage(handle),
                 memory_used_bytes: self.read_memory_used(handle),
             });
@@ -248,6 +258,16 @@ impl Api {
             return None;
         }
         Some(raw as f32)
+    }
+
+    unsafe fn fan_targets(&self, device: DeviceHandle) -> Vec<Option<u32>> {
+        let (Some(count_fn), Some(rpm_fn)) = (self.fan_count, self.fan_rpm) else { return vec![] };
+        let mut count = 0;
+        if count_fn(device, &mut count) != NVML_SUCCESS { return vec![]; }
+        (0..count.min(16)).map(|fan| {
+            let mut info = FanInfo { version: (1 << 24) | size_of::<FanInfo>() as u32, fan, speed: 0 };
+            (rpm_fn(device, &mut info) == NVML_SUCCESS).then_some(info.speed)
+        }).collect()
     }
 
     unsafe fn read_power_usage(&self, device: DeviceHandle) -> Option<f32> {

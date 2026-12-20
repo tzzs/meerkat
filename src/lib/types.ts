@@ -106,6 +106,7 @@ export interface GpuAdapter {
   sharedUsedBytes: number | null;
   temperatureC: number | null;
   fanPercent: number | null;
+  fanTargetRpm?: (number | null)[];
   powerWatts: number | null;
   utilizationPercent: number | null;
 }
@@ -181,7 +182,21 @@ export interface SensorReading {
   celsius: number;
 }
 
+interface HardwareReading {
+  id: string;
+  label: string;
+  value: number;
+  cpu: boolean;
+  board: boolean;
+}
+
 export interface TemperatureMetric {
+  libre?: {
+    state: "off" | "connecting" | "ready" | "empty" | "unauthorized" | "failed";
+    receivedAtMs: number | null;
+    temperatures: HardwareReading[];
+    fans: HardwareReading[];
+  };
   cpuCelsius: number | null;
   gpuCelsius: number | null;
   hottest: number | null;
@@ -446,6 +461,7 @@ export interface Settings {
   storageUnit: "binary" | "decimal";
   cpuScale: "perCore" | "perMachine";
   theme: "auto" | "light" | "dark";
+  libreHardwareMonitor: boolean;
   showSystemAppsInLists: boolean;
   openWindowOn: string;
   startAtLogin: boolean;
@@ -504,7 +520,9 @@ export function powerTabMode(s: Snapshot | null): PowerTabMode {
   if (!s) return "battery";
   if (s.battery.hasBattery) return "battery";
   return s.temperature.hottest !== null || s.temperature.sensors.length > 0 ||
-    s.gpu?.adapters.some((adapter) => adapter.fanPercent != null || adapter.temperatureC != null)
+    (s.temperature.libre != null && s.temperature.libre.state !== "off") ||
+    s.gpu?.adapters.some((adapter) => adapter.fanPercent != null || adapter.temperatureC != null ||
+      adapter.fanTargetRpm?.some((rpm) => rpm != null))
     ? "thermal" : "hidden";
 }
 

@@ -7,6 +7,7 @@
 pub mod battery;
 pub mod gpu;
 pub mod grouping;
+mod libre;
 pub mod netinfo;
 pub mod ntproc;
 pub mod pdh;
@@ -79,6 +80,7 @@ pub struct Sampler {
     networks: Networks,
     disks: Disks,
     components: Components,
+    libre: libre::Reader,
     pdh: Option<PdhQuery>,
     pdh_index: HashMap<String, usize>,
     gpu_probe: Option<EngineProbe>,
@@ -130,6 +132,10 @@ impl Sampler {
                         pdh_index.insert(name.to_string(), index);
                     }
                 }
+                // Firmware zones are optional. They are never CPU package readings.
+                if let Some(index) = query.add(r"\Thermal Zone Information(*)\Temperature") {
+                    pdh_index.insert("zones".into(), index);
+                }
                 query.collect();
                 Some(query)
             }
@@ -151,6 +157,7 @@ impl Sampler {
             networks: Networks::new_with_refreshed_list(),
             disks: Disks::new_with_refreshed_list(),
             components: Components::new_with_refreshed_list(),
+            libre: libre::Reader::default(),
             pdh,
             pdh_index,
             gpu_probe: EngineProbe::new(),
@@ -185,7 +192,7 @@ impl Sampler {
         self.pdh.as_mut()?.value(index)
     }
 
-    pub fn sample(&mut self) -> Snapshot {
+    pub fn sample(&mut self, use_libre: bool) -> Snapshot {
         let started = Instant::now();
         let raw_elapsed = self.last_tick.elapsed().as_secs_f64();
         let rate_elapsed = effective_rate_elapsed(raw_elapsed);
@@ -227,6 +234,7 @@ impl Sampler {
         let mut battery_metric = self.battery();
         let mut gpu = self.gpu(battery_metric.on_ac_power);
         let mut temperature = self.temperature();
+        merge_libre(&mut temperature, self.libre.sample(use_libre));
         // NVML is usually the only real temperature an unprivileged process can read,
         // so it fills the gap the ACPI thermal zone leaves rather than staying unused.
         if temperature.gpu_celsius.is_none() {
@@ -686,8 +694,33 @@ impl Sampler {
                 celsius: reading as f64,
             });
         }
+        if sensors.is_empty() {
+            if let (Some(pdh), Some(&index)) = (&self.pdh, self.pdh_index.get("zones")) {
+                sensors.extend(thermal_zones(pdh.array(index)));
+            }
+        }
         summarize_temperature(sensors)
     }
+}
+
+fn thermal_zones(values: Vec<(String, f64)>) -> Vec<SensorReading> {
+    values.into_iter().filter_map(|(name, kelvin)| {
+        let celsius = kelvin - 273.15;
+        if name == "_Total" || !(0.0..=150.0).contains(&celsius) { return None; }
+        Some(SensorReading { id: format!("zone:{name}"), label: name, celsius })
+    }).collect()
+}
+
+fn merge_libre(metric: &mut TemperatureMetric, libre: LibreReadings) {
+    if let Some(cpu) = hottest_of(libre.temperatures.iter().filter(|s| s.cpu).map(|s| s.value)) {
+        metric.cpu_celsius = Some(cpu);
+        metric.availability = Availability::Ok;
+    }
+    metric.hottest = hottest_of(metric.hottest.into_iter().chain(libre.temperatures.iter().map(|s| s.value)));
+    if metric.hottest.is_some() && metric.availability == Availability::Unavailable {
+        metric.availability = Availability::Partial;
+    }
+    metric.libre = libre;
 }
 
 /// How often WMI is asked again while it has not produced a single sensor. An unprivileged
@@ -719,6 +752,7 @@ enum SensorKind {
 /// be the hottest thing found is not the CPU temperature, and the tray and the overview would
 /// show it as one.
 fn classify_sensor(id: &str, label: &str) -> SensorKind {
+    if id.starts_with("zone:") { return SensorKind::Other; }
     let text = format!("{label} {id}").to_lowercase();
     // Words, with their trailing digits cut off, so that "core0" and "Core #1" are the word
     // "core" while "Corsair" and "Encore" are not.
@@ -777,6 +811,7 @@ fn summarize_temperature(sensors: Vec<SensorReading>) -> TemperatureMetric {
     let cpu_celsius = of_kind(&[SensorKind::CpuPackage]).or_else(|| of_kind(&[SensorKind::Cpu]));
 
     TemperatureMetric {
+        libre: LibreReadings::default(),
         cpu_celsius,
         gpu_celsius: of_kind(&[SensorKind::Gpu]),
         hottest: hottest_of(sensors.iter().map(|s| s.celsius)),
@@ -1369,6 +1404,34 @@ mod tests {
         let d = rate_between(previous.get(&keys[1]).copied(), (50_000_400, 0), 2.0);
         assert_eq!(c, (3_000.0, 0.0));
         assert_eq!(d, (200.0, 0.0));
+    }
+
+    #[test]
+    fn firmware_labels_and_board_readings_do_not_become_cpu_packages() {
+        let mut metric = summarize_temperature(thermal_zones(vec![("CPU".into(), 301.0)]));
+        assert_eq!(metric.cpu_celsius, None);
+        assert_eq!(metric.hottest.unwrap().round(), 28.0);
+        let mut readings = LibreReadings::empty(LibreState::Ready);
+        readings.temperatures.push(HardwareReading { cpu: true, value: 47.0, ..Default::default() });
+        readings.temperatures.push(HardwareReading { board: true, value: 53.0, ..Default::default() });
+        readings.fans.push(HardwareReading { value: 990.0, ..Default::default() });
+        merge_libre(&mut metric, readings);
+        assert_eq!(metric.cpu_celsius, Some(47.0));
+        assert_eq!(metric.hottest, Some(53.0));
+    }
+
+    #[test]
+    #[ignore = "manual read-only device check"]
+    fn local_thermal_probe() {
+        if let Some(mut query) = PdhQuery::new() {
+            if let Some(index) = query.add(r"\Thermal Zone Information(*)\Temperature") {
+                query.collect();
+                println!("Firmware zones: {:?}", thermal_zones(query.array(index)));
+            }
+        }
+        for device in crate::nvml::devices().unwrap_or_default() {
+            println!("NVML {}: {:?} C; targets {:?} RPM", device.name, device.temperature_c, device.fan_target_rpm);
+        }
     }
 
     fn sensor(label: &str, celsius: f64) -> SensorReading {
