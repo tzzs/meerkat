@@ -667,7 +667,7 @@ export function MemoryTab({ search }: { search?: string }) {
 
   return (
     <div className="stack">
-      <div className="hero-row">
+      <div className="hero-row memory-summary">
         <Card className="hero" tone={TONE.memory} title={t("memory.system")}>
           <div className="hero-figure">
             <Tween className="huge num" value={m.inUseBytes} format={(n) => formatBytes(n, units)} />
