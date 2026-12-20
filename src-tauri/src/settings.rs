@@ -321,7 +321,7 @@ impl Settings {
     /// - tray readouts with a repeated id are dropped (each id is one tray icon);
     /// - files from before version 3 get the new metric mark on every readout;
     /// - alert thresholds are clamped ([`AlertThresholds::sanitized`]);
-    /// - `open_window_on` is "overview", "last" or a tab id, otherwise "overview".
+    /// - `open_window_on` is "overview", "last", "screen" or a tab id, otherwise "overview".
     pub fn sanitize(&mut self) {
         // A readout saved before there was a caption field has it at its serde default, false.
         // That is the old look, not a choice the person made, so the migration turns it on.
@@ -362,7 +362,9 @@ impl Settings {
 
         self.alerts = self.alerts.sanitized();
 
-        if self.open_window_on != "last" && !TAB_IDS.contains(&self.open_window_on.as_str()) {
+        if !matches!(self.open_window_on.as_str(), "last" | "screen")
+            && !TAB_IDS.contains(&self.open_window_on.as_str())
+        {
             self.open_window_on = "overview".into();
         }
     }
@@ -1022,7 +1024,7 @@ mod tests {
     #[test]
     fn open_window_on_is_overview_last_or_a_tab() {
         let mut settings = Settings::default();
-        for ok in ["overview", "last", "gpu", "sound"] {
+        for ok in ["overview", "last", "gpu", "sound", "screen"] {
             settings.open_window_on = ok.into();
             settings.sanitize();
             assert_eq!(settings.open_window_on, ok);

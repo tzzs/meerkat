@@ -12,6 +12,7 @@ export interface ScreenRow {
   date: string;
   hour: number;
   app: string;
+  displayName?: string | null;
   site: string | null;
   ms: number;
 }
@@ -36,7 +37,14 @@ export const screenTime = {
       window.dispatchEvent(new Event("screen-prefs-changed"));
     }
   },
-  clear: (sitesOnly: boolean) => invoke<void>("screen_clear", { sitesOnly }),
+  clear: async (sitesOnly: boolean) => {
+    try {
+      await invoke<void>("screen_clear", { sitesOnly });
+    } finally {
+      window.dispatchEvent(new Event("screen-prefs-changed"));
+    }
+  },
+  today: () => invoke<number | null>("screen_today"),
   openExtension: () => invoke<void>("screen_extension"),
   status: () => invoke<ScreenPrefs>("screen_status"),
 };

@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatBytes, formatDuration } from "./lib/format";
 import { ipc, listenEvent, listenNavigate } from "./lib/ipc";
-import { isTabId, openingTab, readLastTab, shortcutHint, tabForShortcut, writeLastTab } from "./lib/navigation";
+import { isMonitor, monitorTabs, sectionFor, SECTIONS, type Section, isTabId, openingTab, readLastTab, shortcutHint, tabForShortcut, writeLastTab } from "./lib/navigation";
 import { perfTargetLabel } from "./lib/perf";
 import { subscribe } from "./lib/subscribe";
 import { TAB_LABEL } from "./i18n";
@@ -19,8 +19,8 @@ import { AppDetailSheet } from "./components/app-detail";
 import { HistoryTab } from "./components/history";
 import { PerfTab } from "./components/perf";
 import { ScreenTime } from "./components/ScreenTime";
-import { screenTime, type ScreenPrefs } from "./lib/screenTime";
-import { Clock3 } from "lucide-react";
+import { Sidebar } from "./components/Sidebar";
+import { ArrowLeft, LayoutDashboard } from "lucide-react";
 import { StartupManager, ToolsTab } from "./components/tools";
 
 /** The hue each tab wears in the bar's dot and, when it is on screen, its fill. */
@@ -33,10 +33,6 @@ const TAB_TONE: Record<string, string> = {
   network: "var(--m-network)",
   gpu: "var(--m-gpu)",
   battery: "var(--m-battery)",
-  sound: "var(--m-gpu)",
-  bluetooth: "var(--m-network)",
-  perf: "var(--m-gpu)",
-  tools: "var(--accent)",
 };
 
 const APP_TABLE_TABS = new Set<string>(["overview", "cpu", "memory", "disk", "network", "gpu"]);
@@ -53,13 +49,14 @@ function resolveSearchTab(currentTab: string, visibleIds: readonly string[], onO
 
 /** `?tab=` lets a probe open the window on a given tab; it outranks the setting. */
 function tabFromUrl(): string | null {
-  return new URLSearchParams(window.location.search).get("tab");
+  const requested = new URLSearchParams(window.location.search).get("tab");
+  return isTabId(requested) || requested === "screen" ? requested : null;
 }
 
 export default function App() {
   const { snapshot, settings, settingsLoaded, t, units, connected, pendingQuit, openDetail, requestQuit, pushToast } =
     useStore();
-  const [tab, setTab] = useState(() => tabFromUrl() || "overview");
+  const [tab, setTab] = useState<string>(() => tabFromUrl() || "overview");
   // Read during the first render, before the effect below can record the tab the window
   // merely started on as if it had been the user's choice.
   const [launchLastTab] = useState(() => readLastTab());
@@ -69,21 +66,13 @@ export default function App() {
   latest.current = snapshot;
   const [search, setSearch] = useState("");
   const [page, setPage] = useState<null | "general" | "layout" | "about">(null);
-  const [toolPage, setToolPage] = useState<null | "startup" | "screen">(null);
-  const [screenPrefs, setScreenPrefs] = useState<ScreenPrefs | null>(null);
-  useEffect(() => {
-    if (!ipc.enabled) return;
-    let seq = 0;
-    const sync = () => {
-      const request = ++seq;
-      void screenTime.status().then((prefs) => {
-        if (request === seq) setScreenPrefs(prefs);
-      }).catch(() => {});
-    };
-    sync();
-    window.addEventListener("screen-prefs-changed", sync);
-    return () => { seq++; window.removeEventListener("screen-prefs-changed", sync); };
-  }, []);
+  const lastMonitor = useRef("overview");
+  const section = sectionFor(tab, page !== null);
+  const toolsDetail = section === "tools" && tab !== "tools";
+  const backToTools = () => {
+    setTab("tools");
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-tool="' + tab + '"]')?.focus());
+  };
   const [maximized, setMaximized] = useState(false);
   const [perfStatus, setPerfStatus] = useState<PerfStatus | null>(null);
   const wasPerfActive = useRef<boolean | null>(null);
@@ -115,7 +104,6 @@ export default function App() {
               label: t("perf.report.open"),
               run: () => {
                 setPage(null);
-                setToolPage(null);
                 setTab("perf");
               },
             },
@@ -153,18 +141,18 @@ export default function App() {
     if (openingApplied.current || !settingsLoaded) return;
     openingApplied.current = true;
     if (tabFromUrl()) return;
-    setTab(openingTab(settings.openWindowOn, launchLastTab, settings.window.tabs));
-  }, [settingsLoaded, settings.openWindowOn, settings.window.tabs, launchLastTab]);
+    setTab(openingTab(settings.openWindowOn, launchLastTab, settings.window.tabs, powerMode === "hidden"));
+  }, [settingsLoaded, settings.openWindowOn, settings.window.tabs, launchLastTab, powerMode]);
 
   useEffect(() => {
-    if (openingApplied.current) writeLastTab(tab);
+    if (openingApplied.current) writeLastTab(tab === "startup" ? "tools" : tab);
+    if (isMonitor(tab)) lastMonitor.current = tab;
   }, [tab]);
 
   useEffect(
     () =>
       subscribe(() =>
         listenNavigate((destination) => {
-          setToolPage(null);
           if (destination === "settings") setPage("general");
           // The tray panel's app rows open that app's detail here.
           else if (destination.startsWith("app:")) {
@@ -184,7 +172,7 @@ export default function App() {
                 if (found) requestQuit(found);
               });
             }
-          } else if (isTabId(destination)) {
+          } else if (isTabId(destination) || destination === "screen") {
             setPage(null);
             setTab(destination);
           }
@@ -193,38 +181,51 @@ export default function App() {
     [openDetail, requestQuit],
   );
 
-  // The tabs the bar shows, in its order: what Ctrl+digit counts along.
-  const tabs = settings.window.tabs.filter((x) => x.visible && !(x.id === "battery" && powerMode === "hidden"));
+  const tabs = monitorTabs(settings.window.tabs, powerMode === "hidden");
   const shownIds = tabs.map((x) => x.id);
   const shownKey = shownIds.join(" ");
+  const firstMonitor = shownIds.includes("overview") ? "overview" : shownIds[0];
+  // Tray links, overview cards and search can explicitly open a hidden monitor.
+  // Show it while selected, without changing saved ordering or shortcut numbers.
+  const transient = isMonitor(tab) && !shownIds.includes(tab) && !(tab === "battery" && powerMode === "hidden");
+  const renderedIds = transient ? [...shownIds, tab] : shownIds;
+  const selectSection = (next: Section) => {
+    if (next === "settings") {
+      setPage("general");
+      return;
+    }
+    setPage(null);
+    setTab(next === "monitor" ? (shownIds.includes(lastMonitor.current) ? lastMonitor.current : firstMonitor) : next);
+  };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || pendingQuit || document.querySelector('[role="dialog"][data-state="open"]')) return;
+      if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && /^[1-4]$/.test(event.key)) {
+        event.preventDefault();
+        const next = SECTIONS[Number(event.key) - 1];
+        selectSection(next);
+        requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-section="' + next + '"]')?.focus());
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        const target = resolveSearchTab(tabRef.current, shownIds, page !== null || toolPage !== null);
+        const target = resolveSearchTab(tabRef.current, shownIds, section !== "monitor");
         setPage(null);
-        setToolPage(null);
         setTab(target);
         window.setTimeout(() => document.querySelector<HTMLInputElement>(".titlebar .find")?.focus(), 30);
       }
       if (event.key === "Escape") {
-        // A dialog, a dropdown or a number box that took Escape for itself has marked it
-        // handled, and it should not also drop out of Settings. The quit dialog is one of
-        // those, but its request is cleared before the key reaches here, so it is named too.
-        if (event.defaultPrevented || pendingQuit) return;
-        if (toolPage) {
-          setToolPage(null);
-          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-tool="' + toolPage + '"]')?.focus());
+        if (toolsDetail) {
+          backToTools();
           return;
         }
         if (page) setPage(null);
       }
       if (event.ctrlKey || event.metaKey) {
-        if (event.key === "0" && shownIds.includes("tools")) {
+        if (event.key === "0") {
           event.preventDefault();
           setPage(null);
-          setToolPage(null);
           setTab("tools");
           return;
         }
@@ -232,19 +233,25 @@ export default function App() {
         if (target) {
           event.preventDefault();
           setPage(null);
-          setToolPage(null);
           setTab(target);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [shownKey, page, pendingQuit, toolPage]);
+  }, [shownKey, page, pendingQuit, tab]);
+
+  const previousIds = useRef<string[]>([]);
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    const previous = previousIds.current;
+    previousIds.current = shownIds;
+    setTab(current => previous.includes(current) && !shownIds.includes(current) ? firstMonitor : current);
+  }, [shownKey, settingsLoaded, firstMonitor]);
 
   useEffect(() => {
-    // Being left on a tab that the hardware just stopped justifying looks like a broken window.
-    if (powerMode === "hidden" && tab === "battery") setTab("overview");
-  }, [powerMode, tab]);
+    if (tab === "battery" && powerMode === "hidden") setTab(firstMonitor);
+  }, [tab, powerMode, firstMonitor]);
 
   const uptime = snapshot ? formatDuration(snapshot.machine.uptimeSeconds, units.locale, { short: true }) : "—";
 
@@ -271,15 +278,8 @@ export default function App() {
   return (
     <Tabs
       className="shell"
-      // Nothing is selected while a Settings page is up; that is what the old
-      // aria-selected={!page && ...} meant, and a tab that looks active while it is not
-      // on screen is a lie the keyboard will repeat back to you.
-      value={page ? "" : tab}
-      onValueChange={(next: string) => {
-        setPage(null);
-        setToolPage(null);
-        setTab(next as TabId);
-      }}
+      value={section === "monitor" ? tab : ""}
+      onValueChange={setTab}
     >
       <header
         className="titlebar"
@@ -300,14 +300,6 @@ export default function App() {
           {summary}
         </span>
         <span className="spacer" data-tauri-drag-region />
-        {screenPrefs?.enabled && (
-          <Hint label={t(screenPrefs.paused ? "tools.screen.paused" : "tools.screen.active")}>
-            <Button variant="tool" aria-label={t(screenPrefs.paused ? "tools.screen.paused" : "tools.screen.active")}
-              onClick={() => { setPage(null); setTab("tools"); setToolPage("screen"); }}>
-              <Clock3 size={16} aria-hidden />{screenPrefs.paused ? "Ⅱ" : "•"}
-            </Button>
-          </Hint>
-        )}
         {perfTarget && (
           <Hint label={t("perf.recordingBadge", { target: perfTarget })}>
             <button
@@ -316,7 +308,6 @@ export default function App() {
               aria-label={t("perf.recordingBadge", { target: perfTarget })}
               onClick={() => {
                 setPage(null);
-                setToolPage(null);
                 setTab("perf");
               }}
             >
@@ -334,9 +325,8 @@ export default function App() {
           onChange={(e) => {
             setSearch(e.target.value);
             if (e.target.value) {
-              const target = resolveSearchTab(tabRef.current, shownIds, page !== null || toolPage !== null);
+              const target = resolveSearchTab(tabRef.current, shownIds, section !== "monitor");
               setPage(null);
-              setToolPage(null);
               setTab(target);
             }
           }}
@@ -346,23 +336,10 @@ export default function App() {
             variant="tool"
             aria-label={t("action.arrange")}
             onClick={() => {
-              setToolPage(null);
               setPage(page === "layout" ? null : "layout");
             }}
           >
-            ▦
-          </Button>
-        </Hint>
-        <Hint label={t("action.settings")}>
-          <Button
-            variant="tool"
-            aria-label={t("action.settings")}
-            onClick={() => {
-              setToolPage(null);
-              setPage(page === "general" ? null : "general");
-            }}
-          >
-            ⚙
+            <LayoutDashboard size={16} aria-hidden="true" />
           </Button>
         </Hint>
         {ipc.enabled && (
@@ -396,96 +373,65 @@ export default function App() {
         )}
       </header>
 
-      <div className="tabbar">
-        <TabsList>
-          {tabs.map((x, index) => {
-            const tone = TAB_TONE[x.id];
-            const trigger = (
-              <TabsTrigger value={x.id} style={tone ? ({ ["--tone" as string]: tone } as CSSProperties) : undefined}>
-                {t(x.id === "battery" && powerMode === "thermal" ? "temperature.title" : TAB_LABEL[x.id] ?? "tab.overview")}
-              </TabsTrigger>
-            );
-            // Ctrl+1 to Ctrl+8 pick the tab at that place in the bar, so the bar says which.
-            const hint = x.id === "tools" ? "Ctrl+0" : shortcutHint(index);
-            // The tooltip goes on a wrapper, not on the tab: both write `data-state` onto the
-            // element they own, and the tooltip's "closed" would replace the tab's "active".
-            return hint ? (
-              <Hint key={x.id} label={hint}>
-                <span className="tab-hint">{trigger}</span>
-              </Hint>
+      <div className="workspace">
+        <Sidebar active={section} onSelect={selectSection} />
+        <div className="workspace-body">
+          {section === "monitor" && (
+            <div className="tabbar">
+              <TabsList aria-label={t("nav.monitor")}>
+                {renderedIds.map((id, index) => (
+                  <Hint key={id} label={index < shownIds.length ? shortcutHint(index) : null}>
+                    <span className="tab-hint">
+                      <TabsTrigger value={id} aria-keyshortcuts={index < shownIds.length ? "Control+" + (index + 1) : undefined}
+                        style={{ "--tone": TAB_TONE[id] } as CSSProperties}>
+                        {t(id === "battery" && powerMode === "thermal" ? "temperature.title" : TAB_LABEL[id])}
+                      </TabsTrigger>
+                    </span>
+                  </Hint>
+                ))}
+              </TabsList>
+            </div>
+          )}
+          <main className="content" key={page ? "settings" : tab}>
+            {page ? (
+              <SettingsPages page={page} setPage={setPage} />
+            ) : tab === "screen" ? (
+              <ScreenTime />
+            ) : tab === "startup" ? (
+              <StartupManager onBack={backToTools} />
+            ) : tab === "tools" ? (
+              <ToolsTab onOpenTool={setTab} />
+            ) : toolsDetail ? (
+              <>
+                <Button variant="chip" className="tool-return" onClick={backToTools}>
+                  <ArrowLeft size={15} aria-hidden="true" />{t("nav.back")}
+                </Button>
+                {tab === "sound" && <SoundTab />}
+                {tab === "bluetooth" && <BluetoothTab />}
+                {tab === "perf" && <PerfTab />}
+              </>
             ) : (
-              <Fragment key={x.id}>{trigger}</Fragment>
-            );
-          })}
-        </TabsList>
+              <>
+                <TabsContent value="overview">
+                  <OverviewTab onOpenTab={setTab} search={search} />
+                </TabsContent>
+                <TabsContent value="history"><HistoryTab /></TabsContent>
+                <TabsContent value="cpu"><CpuTab search={search} /></TabsContent>
+                <TabsContent value="memory"><MemoryTab search={search} /></TabsContent>
+                <TabsContent value="disk"><DiskTab search={search} /></TabsContent>
+                <TabsContent value="network"><NetworkTab search={search} /></TabsContent>
+                <TabsContent value="gpu"><GpuTab search={search} /></TabsContent>
+                <TabsContent value="battery"><BatteryTab /></TabsContent>
+              </>
+            )}
+          </main>
+        </div>
+      </div>
+
+      <footer className="statusbar">
         <span className={`status ${connected ? "live" : "off"}`}>
           {connected ? t("status.live") : t("status.waiting")}
         </span>
-      </div>
-
-      <main className="content">
-        {page ? (
-          <SettingsPages page={page} setPage={setPage} />
-        ) : (
-          <>
-            <TabsContent value="overview">
-              <OverviewTab onOpenTab={(next) => setTab(next as TabId)} search={search} />
-            </TabsContent>
-            <TabsContent value="history">
-              <HistoryTab />
-            </TabsContent>
-            <TabsContent value="cpu">
-              <CpuTab search={search} />
-            </TabsContent>
-            <TabsContent value="memory">
-              <MemoryTab search={search} />
-            </TabsContent>
-            <TabsContent value="disk">
-              <DiskTab search={search} />
-            </TabsContent>
-            <TabsContent value="network">
-              <NetworkTab search={search} />
-            </TabsContent>
-            <TabsContent value="gpu">
-              <GpuTab search={search} />
-            </TabsContent>
-            <TabsContent value="battery">
-              <BatteryTab />
-            </TabsContent>
-            <TabsContent value="sound">
-              <SoundTab />
-            </TabsContent>
-            <TabsContent value="bluetooth">
-              <BluetoothTab />
-            </TabsContent>
-            <TabsContent value="perf">
-              <PerfTab />
-            </TabsContent>
-            <TabsContent value="tools">
-              {toolPage === "screen" ? (
-                <ScreenTime onBack={() => {
-                  setToolPage(null);
-                  requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-tool="screen"]')?.focus());
-                }} />
-              ) : toolPage === "startup" ? (
-                <StartupManager onBack={() => {
-                  setToolPage(null);
-                  requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-tool="startup"]')?.focus());
-                }} />
-              ) : (
-                <ToolsTab
-                  onOpenTool={(tool) => {
-                    if (tool === "startup" || tool === "screen") setToolPage(tool);
-                    else setTab(tool);
-                  }}
-                />
-              )}
-            </TabsContent>
-          </>
-        )}
-      </main>
-
-      <footer className="statusbar">
         <span className="faint">
           {snapshot
             ? `${snapshot.apps.length} ${t("label.apps").toLowerCase()} · ${snapshot.processCount} ${t("label.processes").toLowerCase()}`
