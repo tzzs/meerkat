@@ -253,7 +253,13 @@ impl Sampler {
             }
         }
 
-        let temp_headline = temperature.hottest.unwrap_or(0.0);
+        // A missing reading breaks the sparkline. Zero would be a fabricated measurement.
+        if let Some(trace) = self.traces.get_mut("temp") {
+            match temperature.hottest {
+                Some(celsius) => trace.push(celsius),
+                None => trace.samples.clear(),
+            }
+        }
         for (key, value) in [
             ("cpu", cpu.total_percent),
             ("memory", memory.pressure_percent),
@@ -263,7 +269,6 @@ impl Sampler {
             ("upload", network.upload_bytes_per_second),
             ("gpu", gpu.total_percent.unwrap_or(0.0)),
             ("battery", battery_metric.charge_percent.unwrap_or(0.0)),
-            ("temp", temp_headline),
         ] {
             if let Some(trace) = self.traces.get_mut(key) {
                 trace.push(value);

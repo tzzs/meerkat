@@ -172,7 +172,11 @@ fn visit(node: &Value, board: bool, out: &mut LibreReadings) {
             if cpu {
                 if !matches!(
                     label,
-                    "CPU Package" | "Core (Tctl/Tdie)" | "CPU (Tctl/Tdie)" | "CPU Tdie"
+                    "CPU Package"
+                        | "Core (Tdie)"
+                        | "Core (Tctl/Tdie)"
+                        | "CPU (Tctl/Tdie)"
+                        | "CPU Tdie"
                 ) {
                     return;
                 }

@@ -296,20 +296,8 @@ impl EngineProbe {
             if !*nvidia {
                 continue;
             }
-            let Some(devices) = devices.as_ref() else {
-                // NVML went away: a temperature read before that is not the temperature now.
-                adapter.temperature_c = None;
-                adapter.fan_percent = None;
-                adapter.fan_target_rpm.clear();
-                adapter.power_watts = None;
-                continue;
-            };
-            let name = adapter.name.to_lowercase();
-            let Some(device) = devices.iter().find(|d| d.name.to_lowercase() == name) else {
-                continue;
-            };
             let use_nvml_vram = !self.has_pdh_vram.get(at).copied().unwrap_or(false);
-            apply_nvml_device_with_vram(adapter, device, use_nvml_vram);
+            refresh_nvml(adapter, devices.as_deref().unwrap_or_default(), use_nvml_vram);
         }
     }
 
@@ -543,6 +531,18 @@ impl EngineLoads {
 #[cfg(test)]
 fn apply_nvml_device(adapter: &mut GpuAdapter, device: &crate::nvml::NvmlDevice) {
     apply_nvml_device_with_vram(adapter, device, true);
+}
+
+fn refresh_nvml(adapter: &mut GpuAdapter, devices: &[crate::nvml::NvmlDevice], use_nvml_vram: bool) {
+    if let Some(device) = devices.iter().find(|d| !d.name.is_empty() && d.name.eq_ignore_ascii_case(&adapter.name)) {
+        apply_nvml_device_with_vram(adapter, device, use_nvml_vram);
+    } else {
+        // A driver reset can also return a successful but partial enumeration.
+        adapter.temperature_c = None;
+        adapter.fan_percent = None;
+        adapter.fan_target_rpm.clear();
+        adapter.power_watts = None;
+    }
 }
 
 fn apply_nvml_device_with_vram(
@@ -952,7 +952,7 @@ mod tests {
             name: "RTX 5060 Ti".into(),
             temperature_c: Some(68.0),
             fan_percent: Some(55.0),
-            fan_target_rpm: Vec::new(),
+            fan_target_rpm: vec![Some(880)],
             power_watts: Some(165.0),
             memory_used_bytes: Some(7_500_000_000),
         };
@@ -962,6 +962,10 @@ mod tests {
         assert_eq!(adapter.dedicated_used_bytes, Some(7_500_000_000));
         assert_eq!(adapter.temperature_c, Some(68.0));
         assert_eq!(adapter.fan_percent, Some(55.0));
+        assert_eq!(adapter.fan_target_rpm, vec![Some(880)]);
+        refresh_nvml(&mut adapter, &[], true);
+        assert!(adapter.temperature_c.is_none() && adapter.fan_percent.is_none());
+        assert!(adapter.power_watts.is_none() && adapter.fan_target_rpm.is_empty());
     }
 
     #[test]
