@@ -2,11 +2,6 @@ import * as SliderPrimitive from "@radix-ui/react-slider";
 import { cn } from "@/lib/utils";
 
 /**
- * shadcn's Slider over Radix, with one addition the stock component does not have: `overlay`
- * is drawn inside the track, after the range. The mixer puts the live signal level there, on
- * top of the fill, and the track is the only place it can live — it has to be clipped by the
- * same rounded box the fill is, or a loud stream reads as a level running past the thumb.
- *
  * `label` goes on the thumb rather than the root because the thumb is the element that carries
  * `role="slider"`, and so the one that needs a name.
  *
@@ -18,11 +13,9 @@ import { cn } from "@/lib/utils";
 export function Slider({
   className,
   label,
-  overlay,
   ...props
 }: React.ComponentProps<typeof SliderPrimitive.Root> & {
   label?: string;
-  overlay?: React.ReactNode;
 }) {
   return (
     <SliderPrimitive.Root
@@ -38,9 +31,8 @@ export function Slider({
         <SliderPrimitive.Range
           // Radix positions the range with `left`/`right` rather than a transform, so the ease
           // that used to sit on the fill has to name those properties.
-          className="absolute h-full w-full bg-accent-fill [transition:left_var(--t-med),right_var(--t-med)]"
+          className="absolute h-full bg-accent [transition:left_var(--t-med),right_var(--t-med)]"
         />
-        {overlay}
       </SliderPrimitive.Track>
       <SliderPrimitive.Thumb
         aria-label={label}

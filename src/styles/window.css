@@ -1261,6 +1261,7 @@
 /* ---------- sound mixer ---------- */
 
 .mix-list {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1268,7 +1269,7 @@
 
 .mix-row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1.5fr) minmax(0, 1.9fr) 24px 42px;
+  grid-template-columns: 30px minmax(0, 1fr) 118px minmax(110px, 210px) 44px 28px;
   align-items: center;
   gap: var(--sp-2);
   padding: 6px 4px;
@@ -1276,13 +1277,55 @@
   min-width: 0;
 }
 .mix-capture-row {
-  grid-template-columns: 22px minmax(0, 1.5fr) minmax(0, 1.9fr);
+  grid-template-columns: 30px minmax(0, 1fr) auto;
 }
 .mix-row:hover {
   background: var(--surface-2);
 }
-.mix-row.inactive {
-  opacity: 0.55;
+.mix-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.mix-row [role="slider"] {
+  border: 2px solid var(--accent);
+  width: 15px;
+  height: 15px;
+}
+.mix-row button[aria-pressed] { width: 28px; height: 28px; }
+.mix-row button[aria-pressed] svg { width: 17px; height: 17px; flex-shrink: 0; }
+.mix-row button[aria-pressed="false"] { color: var(--text-2); }
+.mix-level {
+  font-size: 11px;
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.mix-level [role="meter"] {
+  width: 60px;
+  height: 10px;
+  background: var(--surface-3);
+  mask: repeating-linear-gradient(to right, black 0 4px, transparent 4px 6px);
+}
+.mix-level [role="meter"] span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.mix-readonly { grid-column: 4 / -1; text-align: right; }
+@container (max-width: 620px) {
+  .mix-row:not(.mix-capture-row) {
+    grid-template-columns: 30px minmax(0, 1fr) 42px 28px;
+  }
+  .mix-row:not(.mix-capture-row) .mix-name { grid-column: 2 / -1; }
+  .mix-level { grid-column: 2 / -1; }
+  .mix-level + * { grid-column-start: 2; }
+  .mix-readonly { grid-column: 2 / -1; text-align: left; }
 }
 /* Why Windows refused the last change, under the row it was made on. */
 .mix-error {
@@ -1309,25 +1352,6 @@
   font-size: 12px;
   color: var(--text-2);
 }
-.mix-head {
-  padding: 0 4px 2px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-3);
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-}
-.mix-head:hover {
-  background: none;
-}
-.mix-head > span {
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-
 /* ---------- busiest apps by hour (overview) ---------- */
 
 .hour-list {

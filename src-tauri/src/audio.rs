@@ -117,8 +117,10 @@ pub struct AppSession {
     pub volume: f32,
     /// Session mute flag.
     pub muted: bool,
-    /// Post-fader peak level, `0.0..=1.0`. `0.0` when the session exposes no meter.
-    pub peak: f32,
+    /// Peak level from Core Audio. Missing when no meter reading is available.
+    pub peak: Option<f32>,
+    /// Both values must be known because a single UI action writes the pair.
+    pub controls_available: bool,
     /// `true` when the session state is `AudioSessionStateActive` (i.e. it is currently
     /// producing/consuming audio, not merely resident).
     pub active: bool,
@@ -141,7 +143,9 @@ pub struct Endpoint {
     pub muted: bool,
     /// Endpoint peak level, `0.0..=1.0`. This is the trustworthy signal level for capture
     /// devices and does not open a recording stream.
-    pub peak: f32,
+    pub peak: Option<f32>,
+    /// Both values must be known because a single UI action writes the pair.
+    pub controls_available: bool,
     /// `true` when this is the default endpoint *for its own data flow*.
     pub is_default: bool,
 }
@@ -512,21 +516,18 @@ fn endpoint_meter(device: &IMMDevice) -> Result<IAudioMeterInformation, String> 
 fn build_endpoint(device: &IMMDevice, is_default: bool) -> Endpoint {
     let id = device_id(device);
     let name = friendly_name(device);
-    let (volume, muted) = match endpoint_volume(device) {
-        Ok(vol) => {
-            let v = unsafe { vol.GetMasterVolumeLevelScalar() }.unwrap_or(0.0);
-            let m = unsafe { vol.GetMute() }.map(|flag| flag.0 != 0).unwrap_or(false);
-            (clamp01(v), m)
-        }
-        // Many capture endpoints and virtual drivers expose no master volume at all.
-        Err(_) => (0.0, false),
-    };
+    let controls = endpoint_volume(device).ok().and_then(|vol| {
+        let v = unsafe { vol.GetMasterVolumeLevelScalar() }.ok()?;
+        let m = unsafe { vol.GetMute() }.ok()?;
+        Some((clamp01(v), m.0 != 0))
+    });
+    let (volume, muted) = controls.unwrap_or_default();
     let peak = endpoint_meter(device)
         .ok()
         .and_then(|meter| unsafe { meter.GetPeakValue() }.ok())
-        .map(clamp01)
-        .unwrap_or(0.0);
+        .map(clamp01);
     Endpoint {
+        controls_available: controls.is_some() && !id.is_empty(),
         id,
         friendly_name: if name.is_empty() {
             UNKNOWN_NAME.to_string()
@@ -559,7 +560,8 @@ struct SessionInfo {
     display_name: String,
     volume: f32,
     muted: bool,
-    peak: f32,
+    peak: Option<f32>,
+    controls_available: bool,
     active: bool,
     instance_id: String,
     endpoint_id: String,
@@ -625,19 +627,14 @@ where
         let volume = simple
             .as_ref()
             .and_then(|v| unsafe { v.GetMasterVolume() }.ok())
-            .map(clamp01)
-            .unwrap_or(0.0);
+            .map(clamp01);
         let muted = simple
             .as_ref()
             .and_then(|v| unsafe { v.GetMute() }.ok())
-            .map(|flag| flag.0 != 0)
-            .unwrap_or(false);
-        let peak = match control.cast::<IAudioMeterInformation>() {
-            Ok(meter) => unsafe { meter.GetPeakValue() }
-                .map(clamp01)
-                .unwrap_or(0.0),
-            Err(_) => 0.0,
-        };
+            .map(|flag| flag.0 != 0);
+        let peak = control.cast::<IAudioMeterInformation>().ok()
+            .and_then(|meter| unsafe { meter.GetPeakValue() }.ok())
+            .map(clamp01);
 
         let exe = if pid == 0 {
             String::new()
@@ -654,8 +651,9 @@ where
             pid,
             exe,
             display_name,
-            volume,
-            muted,
+            controls_available: volume.is_some() && muted.is_some(),
+            volume: volume.unwrap_or_default(),
+            muted: muted.unwrap_or_default(),
             peak,
             active,
             instance_id,
@@ -682,6 +680,7 @@ fn collect_sessions(role: Role) -> Result<(Vec<AppSession>, Vec<SessionKey>), St
             volume: info.volume,
             muted: info.muted,
             peak: info.peak,
+            controls_available: info.controls_available,
             active: info.active,
             role,
         });
@@ -1493,7 +1492,8 @@ mod tests {
             display_name: "Chrome".into(),
             volume: 1.0,
             muted: false,
-            peak: 0.0,
+            peak: Some(0.0),
+            controls_available: true,
             active: true,
             instance_id: instance_id.into(),
             endpoint_id: String::new(),
