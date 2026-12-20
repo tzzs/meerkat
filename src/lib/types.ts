@@ -802,6 +802,7 @@ export interface StartupItem {
   risks: StartupRisk[];
   canToggle: boolean;
   accessDenied?: boolean;
+  requiresElevation?: boolean;
   canDelete: boolean;
   protected: boolean;
 }

@@ -85,11 +85,13 @@ function StartupSwitch({
   pending,
   onToggle,
   label,
+  describedBy,
 }: {
   item: StartupItem;
   pending: boolean;
   onToggle: () => void;
   label: string;
+  describedBy?: string;
 }) {
   return (
     <button
@@ -98,6 +100,7 @@ function StartupSwitch({
       className="startup-switch"
       aria-checked={item.enabled}
       aria-label={label}
+      aria-describedby={describedBy}
       disabled={!item.canToggle || pending || item.protected}
       onClick={onToggle}
     >
@@ -293,10 +296,13 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
                 const pending = pendingId === item.id;
                 const denied = actionError?.id === item.id && actionError.denied;
                 const open = expanded === item.id;
-                const shared = item.source === "machineRun64" || item.source === "machineRun32" || item.source === "commonStartupFolder";
+                const machineRun = item.source === "machineRun64" || item.source === "machineRun32";
+                const machineReadOnly = machineRun && !item.protected && (item.accessDenied || !item.canToggle);
                 const reason = item.protected ? t("startup.error.protected")
+                  : machineReadOnly ? t("startup.machineReadOnly")
                   : item.accessDenied ? t("startup.unwritable")
                   : !item.canToggle ? t("startup.error.unsupported") : null;
+                const consent = machineRun && item.requiresElevation && !reason && !denied;
                 return (
                   <Fragment key={item.id}>
                     <tr className={pending ? "pending" : undefined}>
@@ -305,16 +311,22 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
                         {item.risks.filter((risk) => risk !== "affectsAllUsers" && risk !== "unsupportedEntry").map((risk) => (
                           <Pill key={risk} tone="warn">{t(startupRiskKey(risk))}</Pill>
                         ))}
-                        {reason && <span className="startup-reason">{reason}</span>}
+                        {reason && <span className="startup-reason" id={"reason-" + item.id}>{reason}</span>}
                         {actionError?.id === item.id && <span className="startup-reason" role="alert">{actionError.message}</span>}
                       </td>
-                      <td>
-                        {shared && <Shield className="inline mr-1" size={14} aria-hidden />}
+                      <td id={"scope-" + item.id}>
                         {t(startupSourceKey(item.source))}
+                        {consent && (
+                          <span className="startup-reason">
+                            <Shield className="inline mr-1" size={14} aria-hidden />
+                            {t("startup.consent")}
+                          </span>
+                        )}
                       </td>
                       <td>
                         <span className="startup-state">
                           <StartupSwitch item={item} pending={pendingId !== null || !!reason || denied}
+                            describedBy={reason ? "reason-" + item.id : consent ? "scope-" + item.id : undefined}
                             onToggle={() => toggle(item)}
                             label={t(item.enabled ? "startup.toggleOff" : "startup.toggleOn", { name: item.name })} />
                           {t(item.enabled ? "startup.state.on" : "startup.state.off")}
@@ -331,6 +343,7 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
                     {open && (
                       <tr id={"detail-" + item.id}>
                         <td colSpan={4} className="startup-detail">
+                          {machineReadOnly && <p>{t("startup.machineRequirements")}</p>}
                           <dl>
                             <dt>{t("startup.table.command")}</dt><dd>{startupCommand(item) || "—"}</dd>
                             <dt>{t("startup.location")}</dt><dd>{item.location}</dd>

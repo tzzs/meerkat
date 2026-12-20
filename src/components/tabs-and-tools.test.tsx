@@ -543,6 +543,11 @@ describe("Tabs and Tools component integration", () => {
     expect(screen.getByText("3 items")).toBeTruthy();
     expect(screen.getByRole("switch", { name: "Disable Self" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("switch", { name: "Disable Shared" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByText(/administrator approval/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details · Shared" }));
+    expect(screen.getByText(/installed for all users in Program Files/)).toBeTruthy();
+    expect(screen.getByText(/allowlist.*startup approval record/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Details · Shared" }));
     expect(screen.queryByText("demo.exe --tray")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Details · Demo" }));
     expect(screen.getByText("demo.exe --tray")).toBeTruthy();
@@ -561,6 +566,46 @@ describe("Tabs and Tools component integration", () => {
     expect(toggle.hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Back to tools" }));
     expect(back).toHaveBeenCalledOnce();
+  });
+
+  it.each(["machineRun32", "machineRun64"] as const)("describes single-use consent for %s and waits for readback", async (source) => {
+    const item: StartupSnapshot["items"][number] = {
+      id: "machine", revision: "rev-1", name: "Example", command: "example.exe", arguments: "",
+      location: "HKLM Run", enabled: true, source, modifiedAtMs: null, modifiedTimeKind: "registryKey",
+      filePath: null, revealPath: null, risks: ["affectsAllUsers"], protected: false,
+      canToggle: true, canDelete: false, requiresElevation: true, accessDenied: false,
+    };
+    const snapshot = (enabled: boolean) => ({
+      ok: true, value: { items: [{ ...item, enabled }], warnings: [], backups: [] },
+    });
+    mockIpc.startupList.mockResolvedValue(snapshot(true));
+    mockIpc.startupSetEnabled.mockResolvedValueOnce("cancelled").mockResolvedValueOnce(null);
+    renderWithProviders(<StartupManager onBack={() => {}} />);
+    const toggle = await screen.findByRole("switch", {
+      name: "Disable Example", description: /All users.*administrator approval for this change only/,
+    });
+    expect(toggle.closest("tr")?.querySelector("svg.lucide-shield[aria-hidden]")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Details · Example" }));
+    expect(screen.queryByRole("button", { name: "Delete Example" })).toBeNull();
+    expect(mockIpc.startupSetEnabled).not.toHaveBeenCalled();
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+    expect(mockIpc.startupSetEnabled).toHaveBeenCalledWith("machine", false, "rev-1");
+    expect(mockIpc.startupList).toHaveBeenCalledTimes(1);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    let finishRead!: (result: ReturnType<typeof snapshot>) => void;
+    mockIpc.startupList.mockReturnValueOnce(new Promise((resolve) => { finishRead = resolve; }));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(mockIpc.startupList).toHaveBeenCalledTimes(2));
+    expect(toggle.hasAttribute("disabled")).toBe(true);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    finishRead(snapshot(false));
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    expect(toggle.hasAttribute("disabled")).toBe(false);
+    expect(mockIpc.startupSetEnabled).toHaveBeenCalledTimes(2);
   });
 
   it("ShareCardButton mounts and renders its canvas cleanly", async () => {
