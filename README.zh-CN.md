@@ -213,7 +213,7 @@ pnpm package:portable     # 便携版 zip
 
 ## 许可证
 
-Meerkat 目前还没有 LICENSE 文件。在添加之前，源码保留所有权利。如果需要复用，请先开 issue 讨论授权。
+Meerkat 基于 [MIT 许可证](LICENSE)开源。
 
 ## 语言
 
