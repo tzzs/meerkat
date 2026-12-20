@@ -9,7 +9,7 @@ Meerkat is a Windows system monitor that shows applications, not a wall of proce
 
 <img src="docs/pr-16/gpu-after.png" width="1000" alt="The GPU tab in Meerkat, with utilization, VRAM, temperature, adapters, busiest apps, and history">
 
-The GPU tab. This screenshot shows the Chinese interface. Meerkat follows the Windows display language and also ships an English interface.
+The GPU tab in the earlier layout. This screenshot shows the Chinese interface. Meerkat follows the Windows display language and also ships an English interface.
 
 ## Features
 
@@ -27,7 +27,7 @@ The Memory map sizes programs by working set. The CPU map averages the last five
 
 ### Tray, panel, and window
 
-The tray can show CPU, memory, disk, network, GPU, battery, and temperature readouts, each as a value, a graph, or both. Click a tray icon to open the panel with your selected readings, the busiest apps, and quit actions. The window adds tabs for Overview, History, CPU, Memory, Disk, Network, GPU, Battery or Temperature, Sound, Bluetooth, Performance, and Tools.
+The tray can show CPU, memory, disk, network, GPU, battery, and temperature readouts, each as a value, a graph, or both. Click a tray icon to open the panel with your selected readings, the busiest apps, and quit actions. The sidebar switches between Monitoring, Screen Time, Tools, and Settings. Only Monitoring has a horizontal tab bar, with Overview, History, CPU, Memory, Disk, Network, GPU, and, where available, Battery or Temperature and fans.
 
 ### History, insights, and events
 
@@ -37,7 +37,7 @@ The History tab draws Windows event log entries on the same timeline as the metr
 
 ### Sound, Bluetooth, and power
 
-The Sound tab controls the output device, per-app volume and mute, and live levels. Meerkat keeps its own record so per-app settings survive a reboot or an audio service restart. Bluetooth shows connected and paired devices with the battery each one reports. Keep awake is off by default. When you turn it on, Meerkat asks Windows not to sleep while it runs, and it releases the request on exit.
+The sound mixer controls the output device, per-app volume and mute, and live levels. Meerkat keeps its own record so per-app settings survive a reboot or an audio service restart. Bluetooth shows connected and paired devices with the battery each one reports. Keep awake is off by default. When you turn it on, Meerkat asks Windows not to sleep while it runs, and it releases the request on exit.
 
 ### Performance sessions
 
@@ -45,7 +45,7 @@ Record one app or the foreground window while you play or work. Ctrl+Alt+P toggl
 
 ### Tools and startup items
 
-Tools opens the sound mixer, Bluetooth, performance sessions, Screen Time, and a startup manager. The manager reads the current user's Run key, both all-users Run views, and both Startup folders. It can disable, enable, delete, and restore entries. Registry values are kept in `startup-backups.json`, and shortcut files are copied or renamed so they can be restored. Risk labels report observed facts only.
+Tools opens the sound mixer, Bluetooth, performance sessions, and a startup manager. The manager reads the current user's Run key, both all-users Run views, and both Startup folders. It can disable, enable, delete, and restore entries. Registry values are kept in `startup-backups.json`, and shortcut files are copied or renamed so they can be restored. Risk labels report observed facts only.
 
 ### AI assistants
 
@@ -72,7 +72,11 @@ Meerkat registers itself to start at sign-in by default. Turn off Start at sign-
 
 ### Overview
 
-The window opens on Overview by default. Use the tab bar to switch views, the search box (Ctrl+F) to find an app, or Ctrl+1 to Ctrl+9 to select a tab by its place in the bar. Closing the window hides Meerkat to the tray and sampling continues. Click a tray icon to open the panel, and use Keep open if you want the panel to stay. Quit Meerkat from the tray menu.
+The window opens on Overview by default. Press Alt+1 for Monitoring, Alt+2 for Screen Time, Alt+3 for Tools, or Alt+4 for Settings. Returning to Monitoring restores the last visible tab you visited. Ctrl+1 through Ctrl+8 select monitoring tabs in their visible order. Hidden tabs take no shortcut. Ctrl+F finds an app in Monitoring.
+
+In narrow windows the sidebar collapses to icons. Hover or focus an icon to see its label and shortcut. Monitoring tabs wrap as needed.
+
+Closing the window hides Meerkat to the tray and sampling continues. Click a tray icon to open the panel, and use Keep open if you want the panel to stay. Quit Meerkat from the tray menu.
 
 ### History
 
@@ -80,25 +84,29 @@ The History tab draws one machine metric at a time on a timeline. Pick CPU, memo
 
 ### Performance
 
-Open Performance and choose an app or follow the foreground window. Press Start before the game and Stop when you finish. The tab shows live readings and a table of past sessions. A session records one sample per metrics tick. The tick is 1 second with a window visible on AC power, 2 seconds with no window visible or on battery, and 4 seconds when both apply.
+Open **Tools → Performance sessions** and choose an app or follow the foreground window. Press Start before the game and Stop when you finish. The page shows live readings and a table of past sessions. A session records one sample per metrics tick. The tick is 1 second with a window visible on AC power, 2 seconds with no window visible or on battery, and 4 seconds when both apply.
 
 FPS comes from a PresentMon CSV named `presentmon.csv` in the data directory. Start that capture before the session. Without it, the report marks FPS as unavailable and leaves out FPS findings. Meerkat never substitutes the monitor refresh rate for a measured frame rate.
 
 ### Sound
 
-Open Sound from the tab bar or the Tools center. The Sound tab shows the output device volume, the input device, per-app volume and mute, and live levels. Windows reports which apps have the microphone open. It does not expose per-app input volume.
+Open **Tools → Sound mixer** to see the output device volume, the input device, per-app volume and mute, and live levels. Windows reports which apps have the microphone open. It does not expose per-app input volume.
 
 ### Bluetooth
 
-Connected devices list the battery each one reports through the standard Battery Service. Devices with a private protocol, such as AirPods and most headsets, show no number instead of a made-up zero.
+In **Tools → Bluetooth**, connected devices list the battery each one reports through the standard Battery Service. Devices with a private protocol, such as AirPods and most headsets, show no number instead of a made-up zero.
 
 ### Tools center
 
-Open Tools in the tab bar or press Ctrl+0. The cards open the sound mixer, Bluetooth, performance sessions, Screen Time, and startup items. Escape or the back arrow returns to the cards.
+Select **Tools** in the sidebar or press Ctrl+0. The cards open the sound mixer, Bluetooth, performance sessions, and startup items. Press Esc or choose **Back to tools** to return to the cards.
 
 ### Screen Time
 
-Open **Tools → Screen Time**. Recording starts only after you choose **Start recording apps**. Compare days, Monday-based weeks, calendar months, and years. The annual review highlights the busiest recorded day and the most-used app and site. The active-day average excludes days with no samples.
+Select **Screen Time** in the sidebar or press Alt+2. Recording starts only after you choose **Start recording apps**. Compare days, Monday-based weeks, calendar months, and years. The annual review highlights the busiest recorded day and the most-used app and site. The active-day average excludes days with no samples.
+
+Month and Year include a daily heatmap below the bar chart. Hover over a date or move with the arrow keys to read its duration. Click a recorded day or press Enter to open it. **Back to month** or **Back to year** returns to the same date. Days with no records and future dates have separate markings.
+
+App time is grouped by executable filename. Meerkat stores a static Windows `FileDescription` locally when available. Missing or conflicting descriptions fall back to Google Chrome or Microsoft Edge for their verified browser names, or to a readable filename without `.exe`. Search by display name or filename. Screen Time does not store executable paths.
 
 The [optional Chrome or Edge extension](browser/screen-time/README.md) needs separate approval in Meerkat and in the browser. Use one profile per browser. Verified foreground website time is already part of browser time. Known browsers without a confirmed public site are skipped. The desktop sampler sees the foreground executable name and idle duration. It does not inspect input, window titles, pages or history.
 
@@ -106,7 +114,7 @@ Use **Data & privacy** to change the scope and retention, clear websites while k
 
 ### Startup items
 
-The manager reads five locations:
+Open **Tools → Startup items**. The manager reads five locations:
 
 | Source | Location |
 | --- | --- |

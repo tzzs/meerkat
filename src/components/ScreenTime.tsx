@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow, ArrowLeft, ArrowRight, CalendarDays, ChevronLeft, ChevronRight,
   Clock3, FolderOpen, Globe, LockKeyhole, Pause, Play, Search, ShieldCheck, Trash2,
 } from "lucide-react";
 import { screenTime, type ScreenPrefs, type ScreenReport, type ScreenRow } from "../lib/screenTime";
+import { UsageCalendar } from "./UsageCalendar";
+import { appName, duration } from "../lib/screenUsage";
 import { useStore } from "../lib/store";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
@@ -55,22 +57,13 @@ function periodLabel(start: string, period: Period, zh: boolean) {
     + " – " + formatDate(last, zh, full);
 }
 
-function duration(ms: number, zh: boolean) {
-  if (ms > 0 && ms < 1000) return zh ? "不到 1 秒" : "<1s";
-  const seconds = Math.floor(ms / 1000);
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor(seconds / 60) % 60;
-  if (!h && !m) return seconds + (zh ? " 秒" : "s");
-  return [h ? h.toLocaleString(zh ? "zh-CN" : "en-US") + (zh ? " 小时" : "h") : "",
-    m ? m + (zh ? " 分钟" : "m") : ""].filter(Boolean).join(" ");
-}
-
 function ranked(totals: Map<string, number>) {
   return [...totals.entries()].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
 }
 
 function summarize(rows: ScreenRow[], start: string, period: Period) {
   const apps = new Map<string, number>();
+  const labels = new Map<string, string>();
   const sites = new Map<string, number>();
   const days = new Map<string, number>();
   const count = period === "month" ? calendar(shift(shift(start, "month", 1), "day", -1)).getUTCDate()
@@ -78,10 +71,11 @@ function summarize(rows: ScreenRow[], start: string, period: Period) {
   const values = Array<number>(count).fill(0);
   let total = 0;
   let siteTotal = 0;
-  for (const { date, hour, app, site, ms } of rows) {
+  for (const { date, hour, app, displayName, site, ms } of rows) {
     if (ms <= 0) continue;
     // A domain is an attribute of a browser sample, never extra time.
     total += ms;
+    if (displayName || !labels.has(app)) labels.set(app, appName(app, displayName));
     apps.set(app, (apps.get(app) ?? 0) + ms);
     if (site) {
       sites.set(site, (sites.get(site) ?? 0) + ms);
@@ -93,7 +87,12 @@ function summarize(rows: ScreenRow[], start: string, period: Period) {
       : period === "month" ? Number(date.slice(-2)) - 1 : hour;
     values[i] += ms;
   }
-  return { total, siteTotal, apps: ranked(apps), sites: ranked(sites), days: ranked(days), values };
+  const counts = new Map<string, number>();
+  for (const label of labels.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
+  for (const [app, label] of labels) {
+    if (counts.get(label)! > 1) labels.set(app, label + " (" + app + ")");
+  }
+  return { total, siteTotal, labels, apps: ranked(apps), sites: ranked(sites), days: ranked(days), values };
 }
 
 type Summary = ReturnType<typeof summarize>;
@@ -118,7 +117,7 @@ function UsageChart({ period, start, summary, t, zh }: ChartProps) {
   const reading = (i: number) => values[i] ? duration(values[i], zh) : t("No record", "无记录");
   const showTick = (i: number) => period === "day" ? i % 4 === 0 : period === "month" ? i % 5 === 0 : true;
   return (
-    <div className="st-hero">
+    <div className={"st-hero st-hero-" + period}>
       <div className="st-figure">
         <span>{t("Active screen time", "前台使用时长")}</span>
         <strong>{total ? duration(total, zh) : "—"}</strong>
@@ -181,7 +180,7 @@ function YearReview({ summary, t, zh, start }: ChartProps) {
         </div>
         <div>
           <dt>{t("Top app", "最常用应用")}</dt>
-          <dd><bdi>{app}</bdi> · {duration(appMs, zh)}</dd>
+          <dd><bdi title={app}>{summary.labels.get(app)}</bdi> · {duration(appMs, zh)}</dd>
         </div>
         <div>
           <dt>{t("Top website", "最常用网站")}</dt>
@@ -192,13 +191,14 @@ function YearReview({ summary, t, zh, start }: ChartProps) {
   );
 }
 
-function Ranking({ rows, sites, total, t, zh, empty }: {
-  rows: [string, number][]; sites?: boolean; total: number; t: Translate; zh: boolean; empty: string;
+function Ranking({ rows, labels, sites, total, t, zh, empty }: {
+  rows: [string, number][]; labels?: Map<string, string>; sites?: boolean; total: number; t: Translate; zh: boolean; empty: string;
 }) {
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const match = query.trim().toLowerCase();
-  const filtered = useMemo(() => match ? rows.filter(([name]) => name.toLowerCase().includes(match)) : rows, [rows, match]);
+  const filtered = useMemo(() => match ? rows.filter(([name]) =>
+    name.toLowerCase().includes(match) || labels?.get(name)?.toLowerCase().includes(match)) : rows, [rows, labels, match]);
   const from = offset >= filtered.length ? 0 : offset;
   const Icon = sites ? Globe : AppWindow;
   const label = sites ? t("Websites", "网站") : t("Apps", "应用");
@@ -219,7 +219,7 @@ function Ranking({ rows, sites, total, t, zh, empty }: {
             const share = 100 * ms / total;
             return (
               <li key={name}>
-                <bdi>{name}</bdi><strong>{duration(ms, zh)}</strong>
+                <bdi title={sites ? undefined : name}>{labels?.get(name) ?? name}</bdi><strong>{duration(ms, zh)}</strong>
                 <span className="st-meter" aria-hidden="true"><i style={{ width: share + "%" }} /></span>
                 <span className="st-share">{share < 1 ? "<1" : Math.round(share)}%</span>
               </li>
@@ -242,12 +242,15 @@ function Ranking({ rows, sites, total, t, zh, empty }: {
 
 type Decision = "clear" | "clearSites" | "disable" | "sites" | number;
 
-export function ScreenTime({ onBack }: { onBack: () => void }) {
+export function ScreenTime() {
   const zh = useStore().lang === "zh-Hans";
   const t: Translate = (en, cn) => zh ? cn : en;
   const [today, setToday] = useState(() => localDay());
   const [period, setPeriod] = useState<Period>("day");
   const [anchor, setAnchor] = useState<string | null>(null);
+  const [origin, setOrigin] = useState<"month" | "year" | null>(null);
+  const focusDay = useRef<string | null>(null);
+  const back = useRef<HTMLButtonElement>(null);
   const [response, setResponse] = useState<{ key: string; data: ScreenReport }>();
   const [refresh, setRefresh] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -265,6 +268,20 @@ export function ScreenTime({ onBack }: { onBack: () => void }) {
   const data = response?.data;
   const matching = response?.key === key;
   const prefs = data?.prefs ?? fallback;
+  const openDay = useCallback((iso: string) => {
+    if (period !== "year" && period !== "month") return;
+    setOrigin(period);
+    setAnchor(iso);
+    setPeriod("day");
+    requestAnimationFrame(() => back.current?.focus());
+  }, [period]);
+
+  useEffect(() => {
+    if (!matching || !focusDay.current || (period !== "month" && period !== "year")) return;
+    const index = Math.round((calendar(focusDay.current).getTime() - calendar(start).getTime()) / 86400000);
+    document.querySelector<HTMLButtonElement>('.usage-calendar [data-day="' + index + '"]')?.focus();
+    focusDay.current = null;
+  }, [matching, period, start]);
   const summary = useMemo(() => summarize(matching && data ? data.rows : [], start, period), [data, matching, start, period]);
 
   useEffect(() => {
@@ -360,8 +377,8 @@ export function ScreenTime({ onBack }: { onBack: () => void }) {
     : !data.registered ? t("Browser host unavailable", "浏览器连接组件不可用")
     : data.connected ? t("Extension connected", "扩展已连接") : t("Extension disconnected", "扩展未连接");
   const explanation = t(
-    "Counts foreground apps on this PC. Stops after 60 seconds idle, on lock or during sleep. Use one profile per browser with the Chrome or Edge extension. Other recognized browsers are excluded. No browsing history, window titles, keystrokes or page content.",
-    "只统计本机前台应用，空闲 60 秒、锁屏或睡眠时停止。Chrome 和 Edge 需启用扩展，每款浏览器仅支持一个用户配置。已识别的其他浏览器不计时。不会读取浏览历史、窗口标题、按键或网页内容。",
+    "Stores foreground app filenames and available display names on this PC. Stops after 60 seconds idle, on lock or during sleep. Use one profile per browser with the Chrome or Edge extension. Other recognized browsers are excluded. No browsing history, window titles, keystrokes or page content.",
+    "仅在本机保存前台应用的文件名和可用的显示名称。空闲 60 秒、锁屏或睡眠时停止。Chrome 和 Edge 需启用扩展，每款浏览器仅支持一个用户配置。已识别的其他浏览器不计时。不会读取浏览历史、窗口标题、按键或网页内容。",
   );
   const siteAdvice = t(
     "Records only the active domain in a focused, non-private Chrome or Edge window. Website time is already included in browser time. No full URLs are stored.",
@@ -393,7 +410,6 @@ export function ScreenTime({ onBack }: { onBack: () => void }) {
   return (
     <div className="stack screen-time">
       <header className="st-heading">
-        <Button variant="chip" className="st-back" onClick={onBack}><ArrowLeft size={15} aria-hidden="true" />{t("Back to tools", "返回工具")}</Button>
         <h1>{title}</h1>
         {prefs && (
           <>
@@ -423,6 +439,7 @@ export function ScreenTime({ onBack }: { onBack: () => void }) {
           <div className="st-actions">
             <Button variant="chip" disabled={busy} onClick={() => setRefresh(n => n + 1)}>{t("Retry", "重试")}</Button>
             <Button variant="chip" disabled={busy} onClick={() => {
+              setOrigin(null);
               setPeriod("day");
               setAnchor(null);
               setRefresh(n => n + 1);
@@ -492,20 +509,33 @@ export function ScreenTime({ onBack }: { onBack: () => void }) {
             <>
               <Card className="st-main" aria-busy={!matching}>
                 <div className="st-navigation">
+                  {origin && anchor && (
+                    <Button ref={back} variant="chip" className="st-back" onClick={() => {
+                      focusDay.current = anchor;
+                      setPeriod(origin);
+                      setOrigin(null);
+                    }}>
+                      <ArrowLeft size={14} aria-hidden="true" />
+                      {origin === "year" ? t("Back to year", "返回年历") : t("Back to month", "返回月历")}
+                    </Button>
+                  )}
                   <ToggleGroup type="single" value={period} aria-label={t("Time range", "时间范围")}
-                    onValueChange={value => { if (value) setPeriod(value as Period); }}>
+                    onValueChange={value => { if (value) { setOrigin(null); setPeriod(value as Period); } }}>
                     {periods.map((p, i) => <ToggleChip key={p} value={p}>{periodNames[i]}</ToggleChip>)}
                   </ToggleGroup>
                   <div className="st-date">
                     <Button variant="tool" aria-label={t("Previous period", "上一时段")} disabled={busy || start <= shift(today, "day", 1 - prefs.retentionDays)}
-                      onClick={() => setAnchor(shift(start, period, -1))}><ChevronLeft size={17} aria-hidden="true" /></Button>
+                      onClick={() => { setOrigin(null); setAnchor(shift(start, period, -1)); }}><ChevronLeft size={17} aria-hidden="true" /></Button>
                     <span aria-live="polite">{periodLabel(start, period, zh)}</span>
                     <Button variant="tool" aria-label={t("Next period", "下一时段")} disabled={busy || start >= current}
-                      onClick={() => setAnchor(end >= current ? null : end)}><ChevronRight size={17} aria-hidden="true" /></Button>
-                    <Button variant="chip" disabled={busy || start === current} onClick={() => setAnchor(null)}>{resetLabel}</Button>
+                      onClick={() => { setOrigin(null); setAnchor(end >= current ? null : end); }}><ChevronRight size={17} aria-hidden="true" /></Button>
+                    <Button variant="chip" disabled={busy || start === current} onClick={() => { setOrigin(null); setAnchor(null); }}>{resetLabel}</Button>
                   </div>
                 </div>
                 <UsageChart key={key} {...{ period, start, summary, t, zh }} />
+                {matching && (period === "month" || period === "year") && (
+                  <UsageCalendar key={"calendar-" + key} {...{ period, start, today, zh }} days={summary.days} onDay={openDay} />
+                )}
                 {period === "year" && summary.total > 0 && <YearReview {...{ period, start, summary, t, zh }} />}
                 <footer className="st-coverage">
                   <span><LockKeyhole size={13} aria-hidden="true" />{t("Local only", "仅本机")} · {t("Kept for ", "保留 ")}{days(prefs.retentionDays)}</span>
@@ -516,7 +546,7 @@ export function ScreenTime({ onBack }: { onBack: () => void }) {
                 </footer>
               </Card>
               <div className="st-lists">
-                <Ranking rows={summary.apps} total={summary.total} t={t} zh={zh} empty={t("No app activity recorded.", "没有应用使用记录。")} />
+                <Ranking rows={summary.apps} labels={summary.labels} total={summary.total} t={t} zh={zh} empty={t("No app activity recorded.", "没有应用使用记录。")} />
                 <Ranking sites rows={summary.sites} total={summary.total} t={t} zh={zh}
                   empty={t("No domains recorded.", "没有网站使用记录。") + " " + connection} />
               </div>

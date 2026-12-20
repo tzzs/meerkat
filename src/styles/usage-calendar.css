@@ -1,0 +1,134 @@
+/* Keep the current date reading visible while keyboarding through a tall, wrapped year. */
+.screen-time .st-main:has(.usage-calendar) { overflow: clip; }
+.usage-calendar {
+  container: usage / inline-size;
+  border-top: 1px solid var(--line);
+  padding-block: var(--sp-3);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.uc-heading, .uc-footer, .uc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+}
+.uc-heading { margin-bottom: 10px; }
+.uc-heading h2 { color: var(--text); }
+.uc-heading strong { font-size: 12px; font-weight: 600; color: var(--text); }
+.uc-footer { margin-top: var(--sp-3); }
+.uc-legend { justify-content: flex-start; }
+.uc-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.uc-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.usage-calendar [data-level="0"] { background: var(--surface-3); color: var(--text-2); }
+.usage-calendar [data-level="future"] {
+  border: 1px dashed color-mix(in srgb, var(--text-2) 52%, transparent);
+  color: var(--text-2);
+}
+.usage-calendar [data-level="1"] { background: #d4f4ea; color: #104436; }
+.usage-calendar [data-level="2"] { background: #94e1c5; color: #0c392e; }
+.usage-calendar [data-level="3"] { background: #4bc496; color: #092c22; }
+.usage-calendar [data-level="4"] { background: #12825e; color: #fff; }
+.usage-calendar [data-level="5"] { background: #07533e; color: #fff; }
+:is(.dark, [data-theme="dark"]) .usage-calendar [data-level="1"] { background: #163e34; color: #b8f1d8; }
+:is(.dark, [data-theme="dark"]) .usage-calendar [data-level="2"] { background: #16634d; color: #e5fff2; }
+:is(.dark, [data-theme="dark"]) .usage-calendar [data-level="3"] { background: #22a17b; color: #071f18; }
+:is(.dark, [data-theme="dark"]) .usage-calendar [data-level="4"] { background: #50d3a3; color: #0b3024; }
+:is(.dark, [data-theme="dark"]) .usage-calendar [data-level="5"] { background: #a3f4ce; color: #0d3728; }
+
+.uc-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  text-align: center;
+}
+.uc-cell {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  border-radius: 3px;
+}
+.uc-month .uc-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 5px 8px;
+  min-height: 32px;
+  border-radius: 6px;
+}
+.uc-month b { font-size: 12px; font-weight: 600; }
+.uc-month .uc-cell span { font-size: 11px; }
+.screen-time .uc-cell[aria-disabled="true"] { cursor: default; }
+.uc-cell[aria-current="date"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.usage-calendar .uc-cell:hover, .screen-time .usage-calendar .uc-cell:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+.uc-year {
+  --uc-height: clamp(12px, 1.48cqi, 19px);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 3px;
+  margin-left: 32px;
+}
+.uc-quarter, .uc-axis {
+  display: grid;
+  grid-template-rows: 18px repeat(7, var(--uc-height));
+  gap: 3px;
+  font-size: 11px;
+}
+.uc-quarter { position: relative; }
+.uc-axis {
+  position: absolute;
+  top: 0;
+  left: -32px;
+  width: 29px;
+  align-items: center;
+}
+.uc-quarter:not(:first-child) .uc-axis { display: none; }
+@container usage (max-width: 865px) {
+  .uc-year { --uc-height: clamp(13px, 3cqi, 21px); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .uc-quarter:nth-child(3) .uc-axis { display: grid; }
+  .uc-month .uc-cell { padding: 4px; flex-direction: column; gap: 1px; min-height: 42px; justify-content: center; }
+}
+@container usage (max-width: 490px) {
+  .uc-heading {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface);
+    padding-block: 4px;
+  }
+  .uc-cell { scroll-margin-top: 54px; }
+  .uc-year { --uc-height: clamp(12px, 5.7cqi, 22px); grid-template-columns: minmax(0, 1fr); }
+  .uc-quarter:nth-child(n) .uc-axis { display: grid; }
+  .uc-month { gap: 3px; }
+  .uc-month .uc-cell { min-height: 32px; }
+  .uc-month .uc-cell span { display: none; }
+}
+@container usage (max-width: 285px) {
+  .uc-quarter, .uc-axis { gap: 2px; }
+  .uc-year { margin-left: 26px; }
+  .uc-axis { left: -26px; width: 24px; }
+}
+@media (forced-colors: active) {
+  .screen-time .usage-calendar [data-level] {
+    forced-color-adjust: none;
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+  .screen-time .usage-calendar [data-level="future"] { border-style: dashed; }
+  .screen-time .usage-calendar [data-level="0"] { border-color: GrayText; }
+  .uc-year [aria-disabled="false"]::after, .uc-legend i:not([data-level="future"],[data-level="0"])::after {
+    content: attr(data-level);
+    display: block;
+    text-align: center;
+    font: 600 10px/1 var(--font-num);
+  }
+  .screen-time .usage-calendar .uc-cell:focus-visible { outline-color: Highlight; }
+}

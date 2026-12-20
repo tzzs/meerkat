@@ -1,8 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { LAST_TAB_KEY, openingTab, readLastTab, shortcutHint, tabForShortcut, writeLastTab } from "./navigation";
+import { LAST_TAB_KEY, monitorTabs, MONITORS, sectionFor, openingTab, readLastTab, shortcutHint, tabForShortcut, writeLastTab } from "./navigation";
 import { TAB_ORDER } from "./types";
 
 const tabs = TAB_ORDER.map((id) => ({ id, visible: id !== "gpu", sections: [] }));
+
+describe("workspace routing", () => {
+  it("keeps non-monitor entries out of the monitor strip", () => {
+    expect(sectionFor("sound", false)).toBe("tools");
+    expect(sectionFor("startup", false)).toBe("tools");
+    expect(sectionFor("screen", false)).toBe("screen");
+    expect(sectionFor("cpu", false)).toBe("monitor");
+    expect(sectionFor("cpu", true)).toBe("settings");
+    expect(monitorTabs(tabs, true).map(x => x.id)).toEqual(["overview", "history", "cpu", "memory", "disk", "network"]);
+  });
+
+  it("keeps tools reachable after upgrading and supplies a usable fallback", () => {
+    const hidden = tabs.map(x => ({ ...x, visible: x.id === "memory" }));
+    expect(openingTab("last", "screen", hidden)).toBe("screen");
+    expect(openingTab("sound", null, hidden)).toBe("sound");
+    expect(openingTab("overview", null, hidden)).toBe("memory");
+    expect(openingTab("battery", null, tabs, true)).toBe("overview");
+    expect(monitorTabs([], true)[0].id).toBe("overview");
+  });
+});
 
 describe("openingTab", () => {
   it("opens the tab the setting names", () => {
@@ -26,19 +46,18 @@ describe("openingTab", () => {
 });
 
 describe("tabForShortcut", () => {
-  const shown = TAB_ORDER.filter((id) => id !== "gpu");
+  const shown = monitorTabs(tabs, false).map(x => x.id);
 
   it("counts along the tabs the bar shows, so a hidden tab takes no number", () => {
     expect(tabForShortcut("1", shown)).toBe("overview");
     expect(tabForShortcut("2", shown)).toBe("history");
     expect(tabForShortcut("7", shown)).toBe("battery");
-    // With the GPU tab hidden, what was 9 is 8, and Sound moves up to 8.
-    expect(tabForShortcut("8", shown)).toBe("sound");
+    expect(tabForShortcut("8", shown)).toBeNull();
   });
 
-  it("reaches all nine tabs", () => {
-    expect(tabForShortcut("9", TAB_ORDER)).toBe("sound");
-    expect(tabForShortcut("8", TAB_ORDER)).toBe("battery");
+  it("assigns at most eight shortcuts to monitors", () => {
+    expect(tabForShortcut("9", TAB_ORDER)).toBeNull();
+    expect(tabForShortcut("8", MONITORS)).toBe("battery");
   });
 
   it("has nothing for a place the bar does not have, or a key that is not a digit", () => {
@@ -54,7 +73,7 @@ describe("shortcutHint", () => {
   it("says the key that picks the tab at that place", () => {
     expect(shortcutHint(0)).toBe("Ctrl+1");
     expect(shortcutHint(7)).toBe("Ctrl+8");
-    expect(shortcutHint(8)).toBe("Ctrl+9");
+    expect(shortcutHint(8)).toBeNull();
   });
 
   it("says nothing where there is no shortcut", () => {

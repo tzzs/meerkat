@@ -36,10 +36,8 @@ function report(overrides: Partial<ScreenReport> = {}): ScreenReport {
 const button = (name: string) => screen.getByRole("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
 const show = async () => {
-  const onBack = vi.fn();
-  render(<ScreenTime onBack={onBack} />);
+  render(<ScreenTime />);
   await screen.findByRole("button", { name: "Data & privacy" });
-  return onBack;
 };
 
 beforeEach(() => {
@@ -59,20 +57,29 @@ afterEach(() => {
 });
 
 describe("Screen Time", () => {
+  it("removes the previous chart and calendar across repeated range changes", async () => {
+    await show();
+    for (const [label, count] of [["Year", 366], ["Month", 31], ["Day", 0], ["Month", 31], ["Year", 366]] as const) {
+      fireEvent.click(screen.getByText(label));
+      await waitFor(() => expect(document.querySelectorAll(".uc-cell")).toHaveLength(count));
+      expect(document.querySelectorAll(".st-hero")).toHaveLength(1);
+      expect(document.querySelector(".st-hero-" + label.toLowerCase())).toBeTruthy();
+    }
+  });
+
   it("never opts in on load and enabling apps does not opt in to browsing", async () => {
     api.report.mockResolvedValue(report({
       startedAt: null, rows: [], registered: false, connected: false,
       prefs: { ...settings, enabled: false, sites: false },
     }));
-    const back = await show();
+    await show();
     expect(api.configure).not.toHaveBeenCalled();
     expect(screen.getByText(/No browsing history/)).toBeTruthy();
-    expect(screen.queryByText("editor.exe")).toBeNull();
+    expect(screen.queryByText("Editor")).toBeNull();
     click("Start recording apps");
     expect(api.configure).toHaveBeenCalledWith({ ...settings, sites: false });
     await waitFor(() => expect(api.report).toHaveBeenCalledTimes(2));
-    click("Back to tools");
-    expect(back).toHaveBeenCalled();
+    expect(screen.queryByText("Back to tools")).toBeNull();
   });
 
   it("requires separate browser consent and makes disconnected status visible", async () => {
@@ -98,16 +105,45 @@ describe("Screen Time", () => {
     expect(screen.getByText("2h 30m")).toBeTruthy();
     const apps = within(screen.getByRole("region", { name: "Apps" }));
     const sites = within(screen.getByRole("region", { name: "Websites" }));
-    expect(apps.getAllByRole("listitem")[0].textContent).toBe("chrome.exe2h80%");
+    expect(apps.getAllByRole("listitem")[0].textContent).toBe("Google Chrome2h80%");
     expect(sites.getByText("news.example").closest("li")?.textContent).toBe("news.example1h40%");
     fireEvent.change(sites.getByRole("searchbox"), { target: { value: "NEWS" } });
     expect(sites.queryByText("docs.example")).toBeNull();
-    expect(apps.getByText("editor.exe")).toBeTruthy();
+    expect(apps.getByText("Editor")).toBeTruthy();
     const selected = button("09:00 · 1h");
     fireEvent.keyDown(selected, { key: "ArrowRight" });
     expect(document.activeElement).toBe(button("10:00 · 30m"));
     fireEvent.keyDown(document.activeElement!, { key: "End" });
     expect(document.activeElement).toBe(button("23:00 · No record"));
+  });
+
+  it("keeps executable keys searchable and distinguishes apps with the same Windows display name", async () => {
+    api.report.mockResolvedValue(report({ rows: [
+      { ...rows[0], displayName: "Custom Chromium" },
+      { ...rows[3], displayName: "Text Studio" },
+      { ...rows[3], app: "second.exe", displayName: "Text Studio" },
+    ] }));
+    await show();
+    const apps = within(screen.getByRole("region", { name: "Apps" }));
+    expect(apps.getByText("Text Studio (editor.exe)")).toBeTruthy();
+    expect(apps.getByText("Text Studio (second.exe)")).toBeTruthy();
+    for (const value of ["CHROME.exe", "custom chromium"]) {
+      fireEvent.change(apps.getByRole("searchbox"), { target: { value } });
+      expect(apps.getAllByRole("listitem")).toHaveLength(1);
+      expect(apps.getByText("Custom Chromium").title).toBe("chrome.exe");
+    }
+  });
+
+  it("opens a calendar day and restores the exact month, date and focus", async () => {
+    await show();
+    fireEvent.click(screen.getByText("Month"));
+    const cell = await screen.findByRole("button", { name: /Mar 31, 2024.*2h 30m/ });
+    fireEvent.click(cell);
+    expect(await screen.findByText("Back to month")).toBeTruthy();
+    await waitFor(() => expect(api.report).toHaveBeenLastCalledWith(day, "2024-04-01"));
+    click("Back to month");
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-day")).toBe("30"));
+    expect(api.report).toHaveBeenLastCalledWith("2024-03-01", "2024-04-01");
   });
 
   it("uses local calendar boundaries across DST, a leap month and adjacent years", async () => {
@@ -135,7 +171,7 @@ describe("Screen Time", () => {
     fireEvent.click(screen.getByText("Year"));
     const recap = await screen.findByRole("region", { name: "Year in review" });
     expect(recap.textContent).toContain("February 29 · 3h");
-    expect(recap.textContent).toContain("editor.exe");
+    expect(recap.textContent).toContain("Editor");
     expect(recap.textContent).toContain("docs.example");
     expect(screen.getByText("2 days with records")).toBeTruthy();
     expect(screen.getByText("Per recorded day · 2h 45m")).toBeTruthy();
@@ -148,7 +184,7 @@ describe("Screen Time", () => {
     click("Pause");
     expect(api.configure).toHaveBeenCalledWith({ ...settings, paused: true });
     await screen.findByText("Resume");
-    expect(screen.getByText("editor.exe")).toBeTruthy();
+    expect(screen.getByText("Editor")).toBeTruthy();
     click("Resume");
     expect(api.configure).toHaveBeenLastCalledWith(settings);
   });
@@ -187,7 +223,7 @@ describe("Screen Time", () => {
     expect(screen.getByText("Status unknown").getAttribute("data-live")).toBe("false");
     expect(screen.queryByText("Recording")).toBeNull();
     expect(screen.queryByText("news.example")).toBeNull();
-    expect(screen.queryByText("editor.exe")).toBeNull();
+    expect(screen.queryByText("Editor")).toBeNull();
     expect(screen.queryByText("Extension connected")).toBeNull();
     api.status.mockResolvedValue({ ...settings, paused: true });
     click("Pause");
@@ -226,7 +262,7 @@ describe("Screen Time", () => {
     await screen.findByText("No activity recorded for this period.");
     await act(async () => { resolve(report()); });
     expect(screen.queryByText("news.example")).toBeNull();
-    expect(screen.queryByText("editor.exe")).toBeNull();
+    expect(screen.queryByText("Editor")).toBeNull();
     click("Clear website records");
     click("Delete");
     expect(api.clear).toHaveBeenLastCalledWith(true);
@@ -266,17 +302,17 @@ describe("Screen Time", () => {
   it("shows a recoverable error rather than treating failure as a measured zero", async () => {
     api.report.mockRejectedValueOnce(new Error("offline"));
     api.report.mockResolvedValue(report({ rows: [{ ...rows[3], ms: 350 }] }));
-    render(<ScreenTime onBack={() => {}} />);
+    render(<ScreenTime />);
     expect((await screen.findByRole("alert")).textContent).toContain("unknown");
     click("Retry");
-    expect(await screen.findByText("editor.exe")).toBeTruthy();
+    expect(await screen.findByText("Editor")).toBeTruthy();
     expect(screen.getAllByText("<1s").length).toBeGreaterThan(0);
   });
 
   it("provides localized controls and never reports a connected extension when the host is unavailable", async () => {
     api.lang = "zh-Hans";
     api.report.mockResolvedValue(report({ registered: false, error: true, rows: [] }));
-    render(<ScreenTime onBack={() => {}} />);
+    render(<ScreenTime />);
     expect(await screen.findByText("记录异常")).toBeTruthy();
     expect(button("浏览器连接组件不可用")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "屏幕时间" })).toBeTruthy();

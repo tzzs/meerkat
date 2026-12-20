@@ -1,7 +1,14 @@
 //! One instantaneous sample on Windows 10+. The caller drops gaps across
 //! suspend/resume. Executable names group apps; only the independent browser
 //! host's verified PID can associate a domain with a sample.
+use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::mem::{size_of, size_of_val};
+
+use crate::metrics::grouping::NameCache;
+use windows_sys::Win32::{
+    Storage::FileSystem::GetDriveTypeW, System::WindowsProgramming::DRIVE_FIXED,
+};
 
 use windows::core::{Owned, PWSTR};
 use windows::Win32::Foundation::{HANDLE, HWND};
@@ -179,7 +186,69 @@ pub fn browser_active(pid: u32) -> bool {
         }
 }
 
-pub fn foreground() -> Option<Focus> {
+// Version strings are publisher-controlled. Reject paths, resource references,
+// executable names, malformed text and directional overrides before caching.
+pub(super) fn clean_name(raw: &str) -> Option<&str> {
+    let name = raw.trim();
+    (!name.is_empty()
+        && name.len() <= 384
+        && !name.starts_with('@')
+        && !name.to_ascii_lowercase().ends_with(".exe")
+        && !name.contains(['\\', '/', '\u{fffd}'])
+        && !name.chars().any(|c| c.is_control() || matches!(c,
+            '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
+        && name.chars().any(char::is_alphanumeric))
+        .then_some(name)
+}
+
+fn describe(path: &str) -> Option<String> {
+    // Do not open UNC, device or mapped network paths to fetch metadata.
+    let letter = *path.as_bytes().first()?;
+    if !letter.is_ascii_alphabetic() || !path[1..].starts_with(":\\") {
+        return None;
+    }
+    let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
+    if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_FIXED {
+        return None;
+    }
+    // Reuse the monitor's FileDescription reader but drop its path-keyed cache
+    // immediately. Across samples we retain only opaque, in-memory keys.
+    NameCache::default().describe(path)
+}
+
+#[derive(Default)]
+pub struct Descriptions {
+    cached: HashMap<u64, Option<String>>,
+}
+
+impl Descriptions {
+    fn lookup(
+        &mut self,
+        pid: u32,
+        path: &[u16],
+        read: impl FnOnce(&str) -> Option<String>,
+    ) -> Option<String> {
+        let key = self.cached.hasher().hash_one((pid, path));
+        if let Some(hit) = self.cached.get(&key) {
+            return hit.clone();
+        }
+        let label = String::from_utf16(path)
+            .ok()
+            .and_then(|p| read(&p))
+            .as_deref()
+            .and_then(clean_name)
+            .map(str::to_owned);
+        if self.cached.len() >= 256 {
+            self.cached.clear();
+        }
+        self.cached.insert(key, label.clone());
+        label
+    }
+}
+
+// The deferred lookup is only invoked for a credited interval. The timeline
+// never receives a path, and missing metadata cannot interrupt foreground time.
+pub fn foreground() -> Option<(Focus, impl FnOnce(&mut Descriptions) -> Option<String>)> {
     let session = active_console()?;
     unsafe {
         let hwnd = GetForegroundWindow();
@@ -222,7 +291,9 @@ pub fn foreground() -> Option<Focus> {
         {
             return None;
         }
-        Some(Focus { pid, app })
+        Some((Focus { pid, app }, move |names: &mut Descriptions| {
+            names.lookup(pid, &path[..len as usize], describe)
+        }))
     }
 }
 
@@ -275,6 +346,64 @@ mod tests {
         assert!(!recent_input(50, 51));
         assert!(recent_input(100, u32::MAX - 10));
         assert!(!recent_input(100, u32::MAX - 60_000));
+    }
+
+    // Read only a stock Windows binary's static version resource. This does
+    // not start it, query running programs, or inspect any user's activity.
+    #[test]
+    fn version_description_from_windows_system_file_is_usable() {
+        let file = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("cmd.exe");
+        let text = describe(file.to_str().unwrap()).expect("Windows file description");
+        assert!(clean_name(&text).is_some());
+    }
+
+    #[test]
+    fn descriptions_cache_misses_and_hits_without_aliasing_reused_pids() {
+        let mut names = Descriptions::default();
+        let first = r"C:\Fixture A\editor.exe"
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        let other = r"C:\Fixture B\editor.exe"
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names
+                .lookup(7, &first, |_| Some("  文本编辑器  ".into()))
+                .as_deref(),
+            Some("文本编辑器")
+        );
+        assert_eq!(
+            names
+                .lookup(7, &first, |_| panic!("second read"))
+                .as_deref(),
+            Some("文本编辑器")
+        );
+        assert_eq!(names.lookup(7, &other, |_| None), None);
+        assert_eq!(names.lookup(7, &other, |_| panic!("second read")), None);
+        assert_eq!(
+            names
+                .lookup(8, &first, |_| Some("Different".into()))
+                .as_deref(),
+            Some("Different")
+        );
+        assert_eq!(names.lookup(9, &[0xd800], |_| panic!("not a path")), None);
+        assert!(describe(r"\\server\share\never-open.exe").is_none());
+        for invalid in [
+            "",
+            " ",
+            "7z.EXE",
+            r"C:\Fixture\App.exe",
+            "https://invalid",
+            "@resource",
+            "\u{fffd}",
+            "ok\u{202e}bad",
+            "bad\nname",
+            &"X".repeat(385),
+        ] {
+            assert!(clean_name(invalid).is_none(), "{invalid:?}");
+        }
     }
 
     #[test]

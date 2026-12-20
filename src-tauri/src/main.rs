@@ -138,6 +138,7 @@ fn run() -> tauri::Result<()> {
             ipc::perf_delete,
             screen_time::screen_report,
             screen_time::screen_status,
+            screen_time::screen_today,
             screen_time::screen_configure,
             screen_time::screen_clear,
             screen_time::screen_extension,

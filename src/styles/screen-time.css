@@ -123,7 +123,7 @@
 .st-date button:last-child { border-color: var(--line-strong); }
 .st-hero {
   display: grid;
-  grid-template-columns: minmax(185px, 27%) minmax(0, 1fr);
+  grid-template-columns: minmax(220px, 31%) minmax(0, 1fr);
   gap: var(--sp-5);
   align-items: center;
   margin: var(--sp-4) 0;
@@ -144,6 +144,8 @@
   letter-spacing: -0.025em;
   margin: 2px 0 6px;
 }
+.st-hero-year .st-figure strong,
+.st-hero-month .st-figure strong { font-size: clamp(21px, 2.35vw, 30px); }
 .st-chart { min-width: 0; }
 .st-chart-caption { font-size: 12px; color: var(--text-2); margin-bottom: 7px; }
 .st-chart-caption b { color: var(--text); margin-left: var(--sp-1); }

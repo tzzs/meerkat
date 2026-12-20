@@ -212,6 +212,7 @@ struct Engine {
     store: Option<Store>,
     last_day: Option<NaiveDate>,
     timeline: Timeline,
+    descriptions: screen_foreground::Descriptions,
     sites: Arc<Mutex<Sites>>,
     listener: Option<browser::Listener>,
     fault: bool,
@@ -243,6 +244,7 @@ impl Engine {
             store: None,
             last_day: None,
             timeline: Timeline::default(),
+            descriptions: Default::default(),
             sites: Arc::default(),
             listener: None,
             stopping: false,
@@ -283,6 +285,7 @@ impl Engine {
                 store
                     .prune(&date.to_string(), self.settings.prefs.retention_days)
                     .map_err(|_| FAILED)?;
+                self.descriptions = Default::default();
                 self.last_day = Some(date);
             }
         }
@@ -302,6 +305,7 @@ impl Engine {
     fn disconnect(&mut self) {
         self.listener = None;
         self.timeline = Timeline::default();
+        self.descriptions = Default::default();
         // A late message on an old port can only touch the old buffer.
         self.sites = Arc::new(Mutex::new(Sites {
             after: now(),
@@ -412,20 +416,31 @@ impl Engine {
         })
     }
 
+    fn today(&self) -> Option<i64> {
+        if !self.settings.prefs.enabled || self.fault || self.stopping || self.unknown_retention {
+            return None;
+        }
+        self.store
+            .as_ref()?
+            .day_total(Local::now().date_naive())
+            .ok()
+            .flatten()
+    }
+
     fn tick(&mut self) -> Result<()> {
         self.prune()?;
         let prefs = self.settings.prefs;
         if !prefs.active() || self.fault {
             return Ok(());
         }
-        let focus = screen_foreground::foreground();
+        let foreground = screen_foreground::foreground();
         let wall = now();
         let mut ticks = 0;
         // Unbiased interrupt time excludes sleep, unlike the wall clock.
         let sample = if unsafe { QueryUnbiasedInterruptTime(&mut ticks) } != 0 {
-            focus.and_then(|focus| {
+            foreground.as_ref().and_then(|(focus, _)| {
                 let sites = self.sites.lock().ok()?;
-                let target = sites.target(focus, wall, prefs.sites)?;
+                let target = sites.target(focus.clone(), wall, prefs.sites)?;
                 let confirmed = if target.site.is_some() {
                     sites.tabs.get(&target.focus.pid)?.at
                 } else {
@@ -442,10 +457,17 @@ impl Engine {
             None
         };
         if let Some((start, end, target)) = self.timeline.observe(sample) {
+            let label = foreground.and_then(|(_, read)| read(&mut self.descriptions));
             self.store
                 .as_mut()
                 .ok_or(FAILED)?
-                .record(start, end, &target.focus.app, target.site.as_deref())
+                .record(
+                    start,
+                    end,
+                    &target.focus.app,
+                    target.site.as_deref(),
+                    label.as_deref(),
+                )
                 .map_err(|_| FAILED)?;
         }
         Ok(())
@@ -534,6 +556,13 @@ fn main_only(window: &WebviewWindow) -> Result<()> {
 pub fn screen_status(window: WebviewWindow, state: State<'_, Service>) -> Result<Prefs> {
     main_only(&window)?;
     Ok(state.engine.lock().map_err(|_| FAILED)?.settings.prefs)
+}
+/// Only a single aggregate for the sidebar. An unavailable total is unknown,
+/// even when the user has enabled recording. Pausing keeps the recorded total.
+#[tauri::command(async)]
+pub fn screen_today(window: WebviewWindow, state: State<'_, Service>) -> Result<Option<i64>> {
+    main_only(&window)?;
+    Ok(state.engine.lock().ok().and_then(|engine| engine.today()))
 }
 #[tauri::command(async)]
 pub fn screen_report(
@@ -725,7 +754,7 @@ mod tests {
         let end = date.succ_opt().unwrap().to_string();
         {
             let mut store = Store::open(&dir.join("hours.sqlite3")).unwrap();
-            store.record(t - 1000, t, "test.exe", None).unwrap();
+            store.record(t - 1000, t, "test.exe", None, None).unwrap();
             store.flush().unwrap();
         }
         for invalid in [false, true] {
@@ -743,6 +772,63 @@ mod tests {
                 assert!(engine.report(&start, &end).unwrap().rows.is_empty());
             }
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sidebar_total_is_optional_local_and_respects_recording_state() {
+        let dir =
+            std::env::temp_dir().join(format!("meerkat-today-{}-{}", std::process::id(), now()));
+        let mut engine = Engine::open(dir.clone());
+        assert_eq!(engine.today(), None);
+        assert!(!dir.exists());
+        let prefs = Prefs {
+            enabled: true,
+            ..Prefs::default()
+        };
+        engine.configure(prefs).unwrap();
+        assert_eq!(engine.today(), None);
+        // A fixed local noon avoids crossing a date boundary near midnight.
+        let noon = Local::now()
+            .date_naive()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(Local)
+            .earliest()
+            .unwrap()
+            .timestamp_millis();
+        let db = engine.store.as_mut().unwrap();
+        db.record(noon - 86_400_000, noon - 86_399_000, "old.exe", None, None)
+            .unwrap();
+        db.record(noon, noon + 1000, "app.exe", None, Some("Example App"))
+            .unwrap();
+        db.record(
+            noon + 1000,
+            noon + 3000,
+            "chrome.exe",
+            Some("example.test"),
+            Some("Browser"),
+        )
+        .unwrap();
+        assert_eq!(engine.today(), Some(3000));
+        engine
+            .configure(Prefs {
+                paused: true,
+                ..prefs
+            })
+            .unwrap();
+        assert_eq!(engine.today(), Some(3000));
+        engine.clear(true).unwrap();
+        assert_eq!(engine.today(), Some(3000));
+        engine.fault = true;
+        assert_eq!(engine.today(), None);
+        engine.configure(Prefs::default()).unwrap();
+        assert_eq!(engine.today(), None);
+        engine.configure(prefs).unwrap();
+        assert_eq!(engine.today(), Some(3000));
+        engine.clear(false).unwrap();
+        assert_eq!(engine.today(), None);
+        drop(engine);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -777,7 +863,13 @@ mod tests {
             .store
             .as_mut()
             .unwrap()
-            .record(t - 1000, t, "chrome.exe", Some("example.test"))
+            .record(
+                t - 1000,
+                t,
+                "chrome.exe",
+                Some("example.test"),
+                Some("Browser"),
+            )
             .unwrap();
         engine.clear(true).unwrap();
         let report = engine.report(&start, &end).unwrap();

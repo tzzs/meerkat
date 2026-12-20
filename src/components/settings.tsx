@@ -29,6 +29,7 @@ import {
 } from "./ui/dialog";
 import { ToggleChip, ToggleGroup } from "./ui/toggle-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { isMonitor, monitorTabs } from "../lib/navigation";
 import { TAB_LABEL } from "../i18n";
 import type { Key } from "../i18n/en";
 
@@ -67,7 +68,7 @@ export function SettingsPages({ page, setPage }: { page: Page; setPage: (p: Page
     <div className="settings">
       <aside className="settings-nav">
         {pages.map(([id, label]) => (
-          <button key={id} className={page === id ? "on" : ""} onClick={() => setPage(id)}>
+          <button key={id} className={page === id ? "on" : ""} aria-current={page === id ? "page" : undefined} onClick={() => setPage(id)}>
             {label}
           </button>
         ))}
@@ -208,13 +209,16 @@ function General({ settings, save }: { settings: Settings; save: (s: Settings) =
   const logicalCores = snapshot?.machine.logicalCores ?? null;
   const cores = coresForPercent(settings.alerts.cpuPercent, logicalCores);
   const powerMode = powerTabMode(snapshot);
+  const shownMonitors = monitorTabs(settings.window.tabs, powerMode === "hidden");
   const openWindowOptions: [string, string][] = [
-    ["overview", t("tab.overview")],
+    ...shownMonitors.filter(x => x.id === "overview").map((): [string, string] => ["overview", t("tab.overview")]),
     ["last", t("settings.openWindowLast")],
+    ["screen", t("tools.screen.name")],
+    ["tools", t("tab.tools")],
     // Radix rejects two items with the same value where a native select just showed the
     // first of them, so the tab list stops repeating overview.
     ...settings.window.tabs
-      .filter((x) => x.visible && x.id !== "overview" && !(x.id === "battery" && powerMode === "hidden"))
+      .filter((x) => (x.visible || !isMonitor(x.id)) && x.id !== "tools" && x.id !== "overview" && !(x.id === "battery" && powerMode === "hidden"))
       .map(
         (x) =>
           [
@@ -225,7 +229,7 @@ function General({ settings, save }: { settings: Settings; save: (s: Settings) =
   ];
   const openWindowValue = openWindowOptions.some(([value]) => value === settings.openWindowOn)
     ? settings.openWindowOn
-    : "overview";
+    : shownMonitors[0].id;
 
   /** A threshold's box, in the units the lists print it in (see alertFieldSpec). */
   const alertBox = (field: AlertField) => {
@@ -460,7 +464,9 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
     saveTiles(moveWithin(tiles, id, delta, (tile) => isMetricKind(tile.id)));
 
   const saveTabs = (tabs: Settings["window"]["tabs"]) => save({ ...settings, window: { ...settings.window, tabs } });
-  const moveTab = (id: string, delta: -1 | 1) => saveTabs(moveWithin(settings.window.tabs, id, delta));
+  const monitors = settings.window.tabs.filter(x => isMonitor(x.id));
+  const tools = settings.window.tabs.filter(x => !isMonitor(x.id) && x.id !== "tools");
+  const moveTab = (id: string, delta: -1 | 1) => saveTabs(moveWithin(settings.window.tabs, id, delta, x => isMonitor(x.id)));
 
   return (
     <div className="settings-group">
@@ -589,7 +595,7 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
       </ToggleGroup>
 
       <h4 className="section-title">{t("settings.windowTabs")}</h4>
-      {settings.window.tabs.map((tab, index) => {
+      {[...monitors, ...tools].map((tab, index) => {
         // The power tab is not a choice on hardware that has nothing to put in it.
         const mode = powerTabMode(snapshot);
         const offHardware = tab.id === "battery" && mode === "hidden";
@@ -600,16 +606,17 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
         const setSections = (next: SectionConfig[]) => save(withTabSections(settings, tab.id, next));
         return (
           <div className="tab-config" key={tab.id}>
+            {index === monitors.length && <h4 className="section-title">{t("settings.toolSections")}</h4>}
             <div className="tray-row">
-              <input
+              {isMonitor(tab.id) && <input
                 type="checkbox"
                 checked={tab.visible}
                 disabled={offHardware}
                 aria-label={name}
                 onChange={(e) =>
-                  saveTabs(settings.window.tabs.map((x, i) => (i === index ? { ...x, visible: e.target.checked } : x)))
+                  saveTabs(settings.window.tabs.map((x) => (x.id === tab.id ? { ...x, visible: e.target.checked } : x)))
                 }
-              />
+              />}
               <span className="tray-name">{name}</span>
               {offHardware && <span className="faint">{t("settings.noPowerHardware")}</span>}
               <span className="spacer" />
@@ -622,20 +629,24 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
                   {t("settings.sections")} {open ? "▴" : "▾"}
                 </button>
               )}
-              <button
-                disabled={index === 0}
-                onClick={() => moveTab(tab.id, -1)}
-                aria-label={`${t("settings.moveUp")}: ${name}`}
-              >
-                ↑
-              </button>
-              <button
-                disabled={index === settings.window.tabs.length - 1}
-                onClick={() => moveTab(tab.id, 1)}
-                aria-label={`${t("settings.moveDown")}: ${name}`}
-              >
-                ↓
-              </button>
+              {isMonitor(tab.id) && (
+                <>
+                  <button
+                    disabled={index === 0}
+                    onClick={() => moveTab(tab.id, -1)}
+                    aria-label={`${t("settings.moveUp")}: ${name}`}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    disabled={index === monitors.length - 1}
+                    onClick={() => moveTab(tab.id, 1)}
+                    aria-label={`${t("settings.moveDown")}: ${name}`}
+                  >
+                    ↓
+                  </button>
+                </>
+              )}
             </div>
             {open && (
               <div className="section-list">
