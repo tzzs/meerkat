@@ -259,7 +259,11 @@ impl Store {
                 NativeEntry::Registry { approved_disabled: true, .. } |
                 NativeEntry::Shortcut { approved_disabled: true, .. });
             let approval_denied = approved && open_startup_approved(item.source, true).is_err();
-            restrict_actions(item, run_denied, approval_denied);
+            // Deleting a disabled HKCU backup only reclassifies a local record.
+            // Restoring it still requires write access to the Run key.
+            let local_backup = item.source == StartupSource::UserRun
+                && matches!(entry.native, NativeEntry::Registry { exists: false, .. });
+            restrict_actions(item, run_denied, approval_denied, local_backup);
         }
         (observations, warnings)
     }
@@ -279,6 +283,7 @@ impl Store {
             return Ok(());
         }
         self.ensure_writable(&observation.item)?;
+        if observation.item.access_denied { return Err(StartupErrorCode::AccessDenied); }
         if !observation.item.can_toggle {
             return Err(StartupErrorCode::Unsupported);
         }
@@ -446,7 +451,7 @@ impl Store {
         if item.protected {
             return Err(StartupErrorCode::Protected);
         }
-        if item.access_denied { return Err(StartupErrorCode::AccessDenied); }
+        if item.access_denied && !item.can_delete { return Err(StartupErrorCode::AccessDenied); }
         if !item.can_toggle && !item.can_delete {
             return Err(StartupErrorCode::Unsupported);
         }
@@ -540,11 +545,11 @@ impl Store {
     }
 }
 
-fn restrict_actions(item: &mut StartupItem, run_denied: bool, approval_denied: bool) {
+fn restrict_actions(item: &mut StartupItem, run_denied: bool, approval_denied: bool, local_backup: bool) {
     if run_denied || approval_denied {
         item.access_denied = true;
         item.can_toggle = false;
-        item.can_delete = false;
+        item.can_delete &= local_backup;
     }
 }
 
@@ -1414,11 +1419,13 @@ mod tests {
     fn effective_permissions_only_restrict_existing_actions() {
         let mut item = registry_item(StartupSource::UserRun, "Demo".into(), RegistryValueKind::Sz,
             "demo.exe".into(), None, Path::new("")).item;
-        restrict_actions(&mut item, false, false);
+        restrict_actions(&mut item, false, false, false);
         assert!(item.can_toggle && item.can_delete);
-        restrict_actions(&mut item, false, true);
+        restrict_actions(&mut item, true, false, true);
+        assert!(!item.can_toggle && item.can_delete && item.access_denied);
+        restrict_actions(&mut item, false, true, false);
         assert!(!item.can_toggle && !item.can_delete && item.access_denied);
-        restrict_actions(&mut item, false, false);
+        restrict_actions(&mut item, false, false, false);
         assert!(!item.can_toggle);
         assert_eq!(map_win32(1223), StartupErrorCode::Cancelled);
         assert_eq!(map_win32(5), StartupErrorCode::AccessDenied);

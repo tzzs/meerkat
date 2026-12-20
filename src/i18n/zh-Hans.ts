@@ -661,7 +661,7 @@ const zh: Record<Key, string> = {
   "startup.details": "详情",
   "startup.closeDetails": "收起",
   "startup.location": "位置",
-  "startup.unwritable": "只读 · 当前无法确认写入权限。",
+  "startup.unwritable": "无法确认写入权限，不能切换。",
   "startup.cancelled": "已取消",
   "startup.table.source": "作用范围",
   "startup.table.state": "登录时启动",

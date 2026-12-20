@@ -662,7 +662,7 @@ const en = {
   "startup.details": "Details",
   "startup.closeDetails": "Close",
   "startup.location": "Location",
-  "startup.unwritable": "Read only · Write access could not be verified.",
+  "startup.unwritable": "Cannot toggle · Write access could not be verified.",
   "startup.cancelled": "Cancelled",
   "startup.table.source": "Scope",
   "startup.table.state": "Start at sign-in",

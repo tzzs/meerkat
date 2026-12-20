@@ -342,7 +342,7 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
                               onClick={() => void run(item.id, () => ipc.startupReveal(item.id, item.revision))}>
                               <FolderOpen size={14} aria-hidden />{t("startup.reveal")}
                             </Button>
-                            {item.canDelete && !denied && !item.protected && !item.accessDenied && (
+                            {item.canDelete && !denied && !item.protected && (!item.accessDenied || (item.source === "userRun" && !item.enabled)) && (
                               <Button variant="chip" disabled={pendingId !== null} onClick={() => setDeleteItem(item)}>
                                 <Trash2 size={14} aria-hidden />{t("startup.delete", { name: item.name })}
                               </Button>
