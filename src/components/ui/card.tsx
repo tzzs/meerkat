@@ -20,7 +20,7 @@ export function Card({
   return (
     <section
       className={cn(
-        "relative min-w-0 overflow-hidden rounded-[var(--r-card)] bg-card p-4 text-card-foreground shadow-[var(--card-shadow)]",
+        "content-section relative min-w-0 overflow-hidden text-card-foreground",
         className,
       )}
       {...props}
@@ -28,7 +28,7 @@ export function Card({
       {tone && (
         <span
           aria-hidden="true"
-          className="absolute inset-x-0 top-0 h-0.5 opacity-55"
+          className="absolute left-0 top-4 h-5 w-[3px] rounded-full"
           style={{ background: tone }}
         />
       )}
@@ -38,14 +38,14 @@ export function Card({
 }
 
 export function CardHeader({ className, ...props }: HTMLAttributes<HTMLElement>) {
-  return <header className={cn("mb-3 flex items-center gap-3", className)} {...props} />;
+  return <header className={cn("mb-3 flex flex-wrap items-center gap-x-3 gap-y-2", className)} {...props} />;
 }
 
 export function CardTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
   return (
     <h3
       className={cn(
-        "m-0 text-xs font-[650] tracking-[0.02em] text-muted-foreground",
+        "m-0 text-sm font-[650] text-foreground",
         className,
       )}
       {...props}
@@ -55,5 +55,5 @@ export function CardTitle({ className, ...props }: HTMLAttributes<HTMLHeadingEle
 
 /** What shadcn calls CardAction: the controls that sit at the far end of the header. */
 export function CardTools({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn("ml-auto flex items-center gap-2", className)}>{children}</div>;
+  return <div className={cn("ml-auto flex max-w-full flex-wrap items-center gap-2", className)}>{children}</div>;
 }
