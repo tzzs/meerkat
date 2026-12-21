@@ -897,6 +897,11 @@ button.metric-card:focus-visible {
   border-radius: var(--r-xs);
   transition: opacity var(--t-fast), color var(--t-fast), background var(--t-fast);
 }
+.row-quit:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .row:hover .row-quit,
 .row:focus-visible .row-quit {
   opacity: 1;
@@ -1681,11 +1686,11 @@ button.metric-card:focus-visible {
 }
 @media (max-width: 600px) {
   .port-row {
-    grid-template-columns: 26px minmax(0, 1fr) 22px;
+    grid-template-columns: 44px minmax(0, 1fr) 22px;
     gap: var(--sp-1);
   }
   .port-number { grid-column: 1 / 2; }
-  .port-scope { grid-column: 2 / -1; overflow-wrap: anywhere; padding-left: var(--sp-3); }
+  .port-scope { grid-column: 2 / -1; overflow-wrap: anywhere; }
 }
 .port-row:hover {
   background: var(--surface-2);
