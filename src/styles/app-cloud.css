@@ -56,21 +56,40 @@
   margin: 16px 6px;
   isolation: isolate;
 }
-.st-orbit button {
+.screen-time .st-orbit button {
   position: absolute;
   display: grid;
   place-items: center;
   padding: 0;
+  /* Match the packed hit areas without painting a disc or clipping the logo. */
   border-radius: 50%;
-  background: color-mix(in srgb, var(--mark) 12%, var(--surface));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mark) 20%, transparent);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
-.st-orbit button:hover { background: color-mix(in srgb, var(--mark) 22%, var(--surface)); }
-.st-orbit .st-mark { width: 61%; height: 61%; }
-.st-orbit button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
-.screen-time .st-orbit button:focus-visible {
+.st-orbit .st-mark {
+  /* A square of this size fits inside the circular target, corners included. */
+  width: 70%;
+  height: 70%;
+  pointer-events: none;
+}
+.st-orbit button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 32%;
+  border-bottom: 3px solid var(--accent);
+  border-radius: 2px;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .st-orbit button:hover .st-mark { transform: translateY(-2px); }
+}
+/* Draw focus around the artwork, independently of the larger hit area. */
+.screen-time .st-orbit button:focus-visible { outline: none; }
+.st-orbit button:focus-visible .st-mark {
   outline: 2px dashed var(--text);
-  outline-offset: 2px;
+  outline-offset: 1px;
+  border-radius: var(--r-sm);
 }
 .st-cloud-detail {
   background: var(--surface-2);
@@ -99,7 +118,9 @@
   .st-rank.st-apps li { column-gap: 7px; }
 }
 @media (forced-colors: active) {
-  .screen-time .st-apps button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: 1px; }
-  .screen-time .st-apps button:focus-visible { outline: 2px dashed ButtonText; outline-offset: 2px; }
+  .screen-time .st-app-views button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: 1px; }
+  .screen-time .st-apps button:not(.st-orbit button):focus-visible { outline: 2px dashed ButtonText; outline-offset: 2px; }
+  .st-orbit button:focus-visible .st-mark { outline-color: ButtonText; }
+  .st-orbit button[aria-pressed="true"]::after { border-color: Highlight; }
   .st-letter { border: 1px solid CanvasText; }
 }

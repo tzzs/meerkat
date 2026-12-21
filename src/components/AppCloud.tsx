@@ -70,7 +70,7 @@ export function AppCloud({ rows, labels, icons, count, zh, showAll }: Props) {
           const detail = name + " · " + exactUsage(ms, zh);
           return (
             <button key={app} type="button" aria-label={detail} title={detail} aria-pressed={key === app}
-              style={{ left, top, width: size, height: size, fontSize: size * 0.32, "--mark": color(app) } as CSSProperties}
+              style={{ left, top, width: size, height: size, fontSize: size * 0.36 }}
               onClick={() => setSelected(app)} onFocus={() => setSelected(app)}
               onKeyDown={event => {
                 const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
