@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.4.0](https://github.com/tzzs/meerkat/compare/meerkat-v0.3.0...meerkat-v0.4.0) (2026-12-21)
+
+
+### Features
+
+* complete startup, storage map, bluetooth, sound, GPU VRAM, events, WSL, perf, and UI subsystems ([#26](https://github.com/tzzs/meerkat/issues/26)) ([4fbc730](https://github.com/tzzs/meerkat/commit/4fbc730639ef27b252dbf1357387ce3be1b48791))
+* read local LibreHardwareMonitor sensors and firmware zones ([#34](https://github.com/tzzs/meerkat/issues/34)) ([585c8f8](https://github.com/tzzs/meerkat/commit/585c8f8ea490707c1f0e998729667fff019f0371))
+* show each app's real icon from the shell, cached on disk ([#21](https://github.com/tzzs/meerkat/issues/21)) ([f0e29fe](https://github.com/tzzs/meerkat/commit/f0e29fe6b11d3df841dad0939560e05c45d72ce5))
+
+
+### Bug Fixes
+
+* bind app rankings to their pages and simplify memory diagnosis ([#29](https://github.com/tzzs/meerkat/issues/29)) ([b869189](https://github.com/tzzs/meerkat/commit/b869189fc061aa1a068d375ddd80eea9bfd3d513))
+* identify temperature sources and GPU fan targets ([#30](https://github.com/tzzs/meerkat/issues/30)) ([5a3b373](https://github.com/tzzs/meerkat/commit/5a3b3731d960be8bde578b14492f4819948dc571))
+* keep system memory totals visible at narrow widths ([#33](https://github.com/tzzs/meerkat/issues/33)) ([674d3fe](https://github.com/tzzs/meerkat/commit/674d3fe104dc2d7408446744380dbd6dc718103c))
+* repair core metric bugs, live MCP toggle, and unreachable Disk/Network sections ([#24](https://github.com/tzzs/meerkat/issues/24)) ([a978861](https://github.com/tzzs/meerkat/commit/a97886145c209b78ff4a0a180ec0f4960c5a0a74))
+* separate audio levels from volume and show read-only capture sessions ([#31](https://github.com/tzzs/meerkat/issues/31)) ([084a06f](https://github.com/tzzs/meerkat/commit/084a06fe58ba7655b14d85b518a56f881e477c28))
+* surface startup permissions and move secondary actions into details ([#32](https://github.com/tzzs/meerkat/issues/32)) ([e600a97](https://github.com/tzzs/meerkat/commit/e600a97dfb3ae2f4f4728c952e131f118b6d9340))
+
+
+### Performance Improvements
+
+* cache tray renders (581x), async IPC, pause hidden polls, add component tests, and clean repo ([#27](https://github.com/tzzs/meerkat/issues/27)) ([ed4ef29](https://github.com/tzzs/meerkat/commit/ed4ef29aeec704d3f49e110e0f7526ef3ccb20cd))
+
 ## [0.3.0](https://github.com/tzzs/meerkat/compare/meerkat-v0.2.0...meerkat-v0.3.0) (2026-11-30)
 
 
