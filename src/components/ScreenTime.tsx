@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow, ArrowLeft, ArrowRight, CalendarDays, ChevronLeft, ChevronRight,
-  Clock3, FolderOpen, Globe, LockKeyhole, Pause, Play, Search, ShieldCheck, Trash2,
+  CircleDot, Clock3, FolderOpen, Globe, ListOrdered, LockKeyhole, Pause, Play, Search, ShieldCheck, Trash2,
 } from "lucide-react";
 import { screenTime, type ScreenPrefs, type ScreenReport, type ScreenRow } from "../lib/screenTime";
+import { AppCloud, AppMark, exactUsage } from "./AppCloud";
+import { cloudLimit } from "../lib/appCloudLayout";
+import { useCachedAppIcons } from "../lib/cachedAppIcons";
 import { UsageCalendar } from "./UsageCalendar";
 import { appName, duration } from "../lib/screenUsage";
 import { useStore } from "../lib/store";
@@ -194,32 +197,60 @@ function YearReview({ summary, t, zh, start }: ChartProps) {
 function Ranking({ rows, labels, sites, total, t, zh, empty }: {
   rows: [string, number][]; labels?: Map<string, string>; sites?: boolean; total: number; t: Translate; zh: boolean; empty: string;
 }) {
+  const [cloud, setCloud] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const match = query.trim().toLowerCase();
   const filtered = useMemo(() => match ? rows.filter(([name]) =>
     name.toLowerCase().includes(match) || labels?.get(name)?.toLowerCase().includes(match)) : rows, [rows, labels, match]);
   const from = offset >= filtered.length ? 0 : offset;
+  const visible = useMemo(() => cloud ? rows.slice(0, cloudLimit) : filtered.slice(from, from + pageSize),
+    [cloud, rows, filtered, from]);
+  const keys = useMemo(() => sites ? [] : visible.map(([app]) => app), [sites, visible]);
+  const icons = useCachedAppIcons(keys);
+  const showAll = () => {
+    setCloud(false);
+    setQuery("");
+    setOffset(0);
+    requestAnimationFrame(() => search.current?.focus());
+  };
   const Icon = sites ? Globe : AppWindow;
   const label = sites ? t("Websites", "网站") : t("Apps", "应用");
   const find = sites ? t("Search domains", "搜索域名") : t("Search apps", "搜索应用");
   return (
-    <Card className={sites ? "st-rank st-domains" : "st-rank"} aria-label={label}>
+    <Card className={sites ? "st-rank st-domains" : "st-rank st-apps"} aria-label={label}>
       <header>
         <h2><Icon aria-hidden="true" size={17} />{label} <span>{rows.length}</span></h2>
-        <label>
-          <Search size={14} aria-hidden="true" />
-          <input type="search" aria-label={find} placeholder={find} value={query}
-            onChange={(event) => { setQuery(event.target.value); setOffset(0); }} />
-        </label>
+        {!sites && (
+          <div className="st-app-views" role="group" aria-label={t("App view", "应用视图")}>
+            <button type="button" aria-pressed={!cloud} onClick={() => setCloud(false)}>
+              <ListOrdered aria-hidden="true" size={14} />{t("Ranking", "排行")}
+            </button>
+            <button type="button" aria-pressed={cloud} onClick={() => setCloud(true)}>
+              <CircleDot aria-hidden="true" size={14} />{t("App cloud", "应用云")}
+            </button>
+          </div>
+        )}
+        {!cloud && (
+          <label>
+            <Search size={14} aria-hidden="true" />
+            <input ref={search} type="search" aria-label={find} placeholder={find} value={query}
+              onChange={(event) => { setQuery(event.target.value); setOffset(0); }} />
+          </label>
+        )}
       </header>
-      {!filtered.length ? <p className="st-empty">{rows.length ? t("No matches", "没有匹配项") : empty}</p> : (
+      {!visible.length ? <p className="st-empty">{rows.length ? t("No matches", "没有匹配项") : empty}</p> : cloud && labels ? (
+        <AppCloud rows={visible} labels={labels} icons={icons} count={rows.length} zh={zh} showAll={showAll} />
+      ) : (
         <ol start={from + 1}>
-          {filtered.slice(from, from + pageSize).map(([name, ms]) => {
+          {visible.map(([name, ms]) => {
             const share = 100 * ms / total;
             return (
               <li key={name}>
-                <bdi title={sites ? undefined : name}>{labels?.get(name) ?? name}</bdi><strong>{duration(ms, zh)}</strong>
+                {!sites && <AppMark app={name} name={labels?.get(name) ?? name} icon={icons.get(name)} />}
+                <bdi title={sites ? undefined : name}>{labels?.get(name) ?? name}</bdi>
+                <strong>{sites ? duration(ms, zh) : exactUsage(ms, zh)}</strong>
                 <span className="st-meter" aria-hidden="true"><i style={{ width: share + "%" }} /></span>
                 <span className="st-share">{share < 1 ? "<1" : Math.round(share)}%</span>
               </li>
@@ -227,7 +258,7 @@ function Ranking({ rows, labels, sites, total, t, zh, empty }: {
           })}
         </ol>
       )}
-      {filtered.length > pageSize && (
+      {!cloud && filtered.length > pageSize && (
         <footer>
           <span>{from + 1}–{Math.min(from + pageSize, filtered.length)} / {filtered.length}</span>
           <Button variant="tool" disabled={!from} aria-label={t("Previous page", "上一页") + " · " + label}
