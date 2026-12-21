@@ -72,6 +72,8 @@
 
 :root,
 [data-theme="dark"] {
+  --window-bg: #1b1d20;
+  --window-accent: #75baff;
   --bg: #131315;
   --bg-deep: #0e0e10;
   --surface: #1f1f22;
@@ -85,6 +87,8 @@
 }
 
 [data-theme="light"] {
+  --window-bg: #fafbfc;
+  --window-accent: #005fb8;
   --bg: #f5f5f7;
   --bg-deep: #ffffff;
   --surface: #ffffff;
@@ -114,6 +118,8 @@
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
+    --window-bg: #fafbfc;
+    --window-accent: #005fb8;
     --bg: #f5f5f7;
     --bg-deep: #ffffff;
     --surface: #ffffff;
@@ -126,17 +132,37 @@
     --glass: rgba(255, 255, 255, 0.88);
     --accent: #007aff;
     --accent-ink: #ffffff;
-    --ring: rgba(0, 0, 0, 0.14);
+    --card-ring: rgba(0, 0, 0, 0.14);
     --line: rgba(0, 0, 0, 0.078);
     --line-strong: rgba(0, 0, 0, 0.16);
-    --shadow: 0 30px 80px -20px rgba(15, 30, 70, 0.28), 0 0 0 1px var(--ring);
+    --shadow: 0 30px 80px -20px rgba(15, 30, 70, 0.28), 0 0 0 1px var(--card-ring);
     --m-cpu: #2a78d6;
     --m-memory: #4a3aa7;
     --m-disk: #eda100;
     --m-network: #1baf7a;
-  --m-bluetooth: #0891b2;
+    --m-bluetooth: #0891b2;
     --m-gpu: #e87ba4;
     --m-battery: #008300;
     --m-temp: #c07800;
   }
+}
+
+/* Keep the tray's palette independent. Resolve these roles on the same root as
+   the Tailwind aliases so controls and portals follow the window theme. */
+:root[data-meerkat="window"][data-theme="light"] { color-scheme: light; }
+:root[data-meerkat="window"][data-theme="dark"] { color-scheme: dark; }
+
+:root[data-meerkat="window"] {
+  --bg: var(--window-bg);
+  --accent: var(--window-accent);
+  --accent-ink: var(--bg);
+  --surface-2: color-mix(in srgb, var(--text) 5%, var(--bg));
+  --surface-3: color-mix(in srgb, var(--text) 10%, var(--bg));
+  --surface-group: color-mix(in srgb, var(--text) 3.5%, var(--bg));
+  --line: color-mix(in srgb, var(--text) 12%, var(--bg));
+  --line-strong: color-mix(in srgb, var(--text) 24%, var(--bg));
+  --text-2: color-mix(in srgb, var(--text) 78%, var(--bg));
+  --text-3: color-mix(in srgb, var(--text) 68%, var(--bg));
+  --selected: color-mix(in srgb, var(--accent) 11%, var(--bg));
+  --selected-text: color-mix(in srgb, var(--accent) 80%, var(--text));
 }

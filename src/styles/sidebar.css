@@ -10,7 +10,7 @@
   min-height: 0;
   gap: 6px;
   padding: 20px 12px 14px;
-  background: var(--surface);
+  background: var(--bg);
   border-right: 1px solid var(--line);
   overflow-y: auto;
 }
@@ -36,9 +36,19 @@
 .nav-entry svg { flex: none; }
 .nav-entry[data-section="settings"] { margin-top: auto; }
 .nav-entry:hover { background: var(--surface-2); }
+.nav-entry[aria-current]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 28%;
+  bottom: 28%;
+  width: 3px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+}
 .nav-entry[aria-current] {
-  color: color-mix(in srgb, var(--accent) 75%, var(--text));
-  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: var(--selected-text);
+  background: var(--selected);
   font-weight: 650;
 }
 .nav-entry:focus-visible, .workspace .tabbar [role="tab"]:focus-visible {
@@ -73,10 +83,12 @@
 .workspace-body { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .workspace .tabbar { overflow: visible; padding: 14px var(--sp-5) 0; }
 .workspace .tabbar [role="tablist"] {
-  border-radius: var(--r-lg);
+  background: transparent;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
   overflow: visible;
-  padding: 5px;
+  padding: 0 0 8px;
   gap: 4px;
 }
 .workspace .tab-hint { flex: 1 0 auto; min-width: 0; }
@@ -88,17 +100,17 @@
   color: var(--text);
 }
 .workspace .tabbar [role="tab"][data-state="active"] {
-  color: color-mix(in srgb, var(--accent) 70%, var(--text));
-  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: var(--selected-text);
+  background: var(--selected);
   font-weight: 650;
 }
 .workspace .tabbar [role="tab"][data-state="active"]::before {
   outline: 1px solid var(--tone);
   outline-offset: 1px;
 }
-.workspace .tabbar [role="tab"]:hover { background: var(--surface-2); }
+.workspace .tabbar [role="tab"][data-state="inactive"]:hover { background: var(--surface-2); }
 .workspace .content { min-height: 0; }
-.workspace .tool-return { margin: 0 0 10px; background: var(--surface); color: var(--text); }
+.workspace .tool-return { margin: 0 0 10px; background: var(--bg); color: var(--text); }
 .workspace .tool-return:hover { background: var(--surface-2); }
 .workspace .settings { grid-template-columns: 125px minmax(0, 1fr); }
 .workspace .settings-body, .workspace .settings-group { min-width: 0; }
