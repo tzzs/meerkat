@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ipc } from "../lib/ipc";
+import { cacheAppIcon, iconReplies } from "../lib/cachedAppIcons";
 import { Badge, type BadgeProps } from "./ui/badge";
 import { Button } from "./ui/button";
 import {
@@ -492,7 +493,6 @@ function useDevicePixelRatio(): number {
   return dpr;
 }
 
-const iconReplies = new Map<string, AppIconReply>();
 const iconRequests = new Map<string, Promise<AppIconReply>>();
 
 function iconCacheKey(exePath: string, pid: number | undefined, hwnd: number | undefined, tier: IconTier): string {
@@ -512,7 +512,7 @@ function loadIcon(
     .appIcon(exePath, tier, pid, hwnd)
     .catch(() => ({ status: "unsupported" }) as AppIconReply)
     .then((reply) => {
-      iconReplies.set(key, reply);
+      cacheAppIcon(key, exePath, tier, reply);
       iconRequests.delete(key);
       return reply;
     });
@@ -574,10 +574,10 @@ export const AppIcon = memo(function AppIcon({
       seed={seed}
       t={t}
       onImageError={
-        key
+        key && exePath
           ? () => {
               const failed: AppIconReply = { status: "unsupported" };
-              iconReplies.set(key, failed);
+              cacheAppIcon(key, exePath, tier, failed);
               setReply(failed);
             }
           : undefined

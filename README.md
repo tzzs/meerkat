@@ -108,6 +108,8 @@ Month and Year include a daily heatmap below the bar chart. Hover over a date or
 
 App time is grouped by executable filename. Meerkat stores a static Windows `FileDescription` locally when available. Missing or conflicting descriptions fall back to Google Chrome or Microsoft Edge for their verified browser names, or to a readable filename without `.exe`. Search by display name or filename. Screen Time does not store executable paths.
 
+The app ranking uses icons already cached by the current window and initials for missing or ambiguous matches. Switch to **App cloud** to compare up to eight apps in the selected period. Select an icon to see its full name and recorded time. **View all apps** returns to the searchable ranking.
+
 The [optional Chrome or Edge extension](browser/screen-time/README.md) needs separate approval in Meerkat and in the browser. Use one profile per browser. Verified foreground website time is already part of browser time. Known browsers without a confirmed public site are skipped. The desktop sampler sees the foreground executable name and idle duration. It does not inspect input, window titles, pages or history.
 
 Use **Data & privacy** to change the scope and retention, clear websites while keeping app totals, or clear everything. Pause before clearing to prevent new samples. Turning off recording retains existing totals until they expire. See [measurement and privacy details](docs/screen-time.md).

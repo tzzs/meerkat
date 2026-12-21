@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ScreenReport, ScreenRow } from "../lib/screenTime";
 import { ScreenTime } from "./ScreenTime";
+import { cacheAppIcon } from "../lib/cachedAppIcons";
 
 const api = vi.hoisted(() => ({
   report: vi.fn<(start: string, end: string) => Promise<ScreenReport>>(),
@@ -57,6 +58,98 @@ afterEach(() => {
 });
 
 describe("Screen Time", () => {
+  it("reuses a matching local PNG across both views and falls back on decode failure", async () => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    api.report.mockResolvedValue(report({ rows: [
+      { ...rows[3], app: "local-editor.exe", displayName: "Local Editor", ms: 119999 },
+    ] }));
+    await show();
+    expect(document.querySelector(".st-apps .st-letter")).toBeTruthy();
+    act(() => cacheAppIcon("local", "C:\\Demo\\Local-Editor.exe", 32, { status: "ok", dataUrl: png }));
+    expect(document.querySelector(".st-apps img")?.getAttribute("src")).toBe(png);
+    expect(document.querySelector(".st-apps strong")?.textContent).toBe("1m 59.999s");
+    click("App cloud");
+    const mark = button("Local Editor · 1m 59.999s");
+    expect(mark.querySelector("img")?.getAttribute("src")).toBe(png);
+    fireEvent.error(mark.querySelector("img")!);
+    expect(mark.querySelector(".st-letter")?.getAttribute("data-initial")).toBe("L");
+    expect(mark.querySelector("img")).toBeNull();
+  });
+
+  it("defaults to an icon ranking and keeps website ranking and queries independent of cloud selection", async () => {
+    await show();
+    const apps = within(screen.getByRole("region", { name: "Apps" }));
+    const sites = within(screen.getByRole("region", { name: "Websites" }));
+    expect(button("Ranking").getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelectorAll(".st-apps .st-letter")).toHaveLength(2);
+    expect(document.querySelector(".st-domains .st-mark")).toBeNull();
+    const search = sites.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "news" } });
+    click("App cloud");
+    expect(apps.queryByRole("list")).toBeNull();
+    const chrome = button("Google Chrome · 2h");
+    const editor = button("Editor · 30m");
+    expect(parseFloat(chrome.style.width)).toBeGreaterThan(parseFloat(editor.style.width));
+    fireEvent.click(editor);
+    expect(apps.getByRole("status").textContent).toBe("Editor30m");
+    fireEvent.keyDown(editor, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(chrome);
+    expect(apps.getByRole("status").textContent).toBe("Google Chrome2h");
+    expect(sites.getByRole("searchbox")).toBe(search);
+    expect(sites.getAllByRole("listitem")).toHaveLength(1);
+    expect(api.report).toHaveBeenCalledOnce();
+    expect(api.configure).not.toHaveBeenCalled();
+  });
+
+  it("limits the cloud to eight apps, distinguishes duplicates, and restores the complete searchable ranking", async () => {
+    const long = "Project ".repeat(32) + "Editor";
+    api.report.mockResolvedValue(report({
+      rows: Array.from({ length: 250 }, (_, i) => ({
+        date: day, hour: 10, site: null, app: "demo" + i + ".exe", ms: 250000 - i * 1000,
+        displayName: i < 2 ? "Studio" : i === 2 ? long : "App " + i,
+      })),
+    }));
+    await show();
+    const apps = within(screen.getByRole("region", { name: "Apps" }));
+    fireEvent.change(apps.getByRole("searchbox"), { target: { value: "demo249.exe" } });
+    click("App cloud");
+    expect(document.querySelectorAll(".st-orbit button")).toHaveLength(8);
+    expect(button("Studio (demo0.exe) · 4m 10s")).toBeTruthy();
+    click("Studio (demo1.exe) · 4m 9s");
+    expect(apps.getByRole("status").textContent).toBe("Studio (demo1.exe)4m 9s");
+    click(long + " · 4m 8s");
+    expect(apps.getByRole("status").textContent).toBe(long + "4m 8s");
+    click("View all apps (250)");
+    await waitFor(() => expect(document.activeElement).toBe(apps.getByRole("searchbox")));
+    expect(apps.getAllByRole("listitem")).toHaveLength(6);
+    expect(apps.getByText("1–6 / 250")).toBeTruthy();
+    fireEvent.change(apps.getByRole("searchbox"), { target: { value: "demo249.exe" } });
+    expect(apps.getByText("App 249")).toBeTruthy();
+    expect(apps.getByText("1s")).toBeTruthy();
+  });
+
+  it("refreshes the cloud across day, week, month and year without stale selection or invented empty values", async () => {
+    await show();
+    click("App cloud");
+    click("Editor · 30m");
+    for (const [i, period] of ["Week", "Month", "Year", "Day"].entries()) {
+      api.report.mockResolvedValue(report({ rows: [{ ...rows[3], displayName: period + " app", ms: (i + 1) * 1000 + 250 }] }));
+      fireEvent.click(screen.getByText(period));
+      const name = period + " app · " + (i + 1) + ".25s";
+      expect((await screen.findByRole("button", { name })).getAttribute("aria-pressed")).toBe("true");
+      expect(document.querySelectorAll(".st-orbit button")).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Editor · 30m" })).toBeNull();
+    }
+    api.report.mockResolvedValue(report({ rows: [{ ...rows[3], ms: 0 }] }));
+    fireEvent.click(screen.getByText("Month"));
+    await waitFor(() => expect(document.querySelector(".st-main")?.getAttribute("aria-busy")).toBe("false"));
+    expect(screen.getByText("No app activity recorded.")).toBeTruthy();
+    expect(document.querySelector(".st-orbit")).toBeNull();
+    expect(document.querySelector(".st-apps .st-mark")).toBeNull();
+    click("Ranking");
+    expect(screen.getByRole("searchbox", { name: "Search apps" })).toBeTruthy();
+  });
+
   it("removes the previous chart and calendar across repeated range changes", async () => {
     await show();
     for (const [label, count] of [["Year", 366], ["Month", 31], ["Day", 0], ["Month", 31], ["Year", 366]] as const) {
