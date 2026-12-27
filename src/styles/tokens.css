@@ -84,7 +84,10 @@
 
 :root,
 [data-theme="dark"] {
-  --badge-muted: #bcbcc4;
+  /* The independent foreground for badges and small status text. A chip sits on a tinted
+     fill and keeps its own contrast there, so it never borrows the dimmer --text-3 tone:
+     that one is the ink scale's last step, for marks and decorative rules. */
+  --ink-secondary: #bcbcc4;
   --badge-danger: #ffaaa4;
   --badge-accent: #91caff;
   --badge-warn: #ffda83;
@@ -109,7 +112,7 @@
 
 [data-theme="light"] {
   color-scheme: light;
-  --badge-muted: #55555b;
+  --ink-secondary: #55555b;
   --badge-danger: #971d18;
   --badge-accent: #004990;
   --badge-warn: #754500;
@@ -145,7 +148,7 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     color-scheme: light;
-    --badge-muted: #55555b;
+    --ink-secondary: #55555b;
     --badge-danger: #971d18;
     --badge-accent: #004990;
     --badge-warn: #754500;

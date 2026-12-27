@@ -144,7 +144,7 @@
 
 .startup-table {
   width: 100%;
-  min-width: 880px;
+  min-width: 820px;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: var(--text-detail);
@@ -187,7 +187,15 @@
   overflow-wrap: anywhere;
 }
 
+/* A narrow scrollport can put the time heading underneath the pinned actions. */
+.startup-table :is(th, td):nth-child(6) {
+  padding-inline: var(--sp-2);
+}
+.startup-table thead th:is(:first-child, :last-child) {
+  z-index: 2;
+}
 .startup-table :is(th, td):is(:first-child, :last-child) {
+  z-index: 1;
   position: sticky;
   background: var(--surface);
 }
@@ -224,14 +232,20 @@
 }
 
 .startup-name {
+  /* Shared prefixes must not hide the identity of a destructive action's target. */
+  white-space: normal;
   color: var(--text);
   font-weight: var(--weight-strong);
   display: block;
   user-select: text;
 }
 
+.startup-table .faint,
+.startup-count,
 .startup-location {
-  color: var(--text-3);
+  color: var(--ink-secondary);
+}
+.startup-location {
   font-size: var(--text-badge);
 }
 
@@ -258,6 +272,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+.startup-actions > button:not(:disabled, .startup-switch) {
+  color: var(--ink-secondary);
+}
 .startup-actions > * {
   flex: none;
 }

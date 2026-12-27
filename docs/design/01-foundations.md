@@ -13,9 +13,9 @@
 |accent / accent-ink|#0a84ff / 白|#007aff / 白|
 |line / line-strong|白 10.2% / 14%|黑 7.8% / 16%|
 |card-ring|白 10.2%|黑 14%|
-|badge-muted / badge-danger|#bcbcc4 / #ffaaa4|#55555b / #971d18|
+|ink-secondary / badge-danger|#bcbcc4 / #ffaaa4|#55555b / #971d18|
 
---m-danger 为 #ff5a50，--m-warn 为 #ffcf5c。两者用于提示色和混色底。小字号状态文字使用 badge 专用前景。--ring 跟随 accent，供焦点使用。
+--m-danger 为 #ff5a50，--m-warn 为 #ffcf5c。两者用于提示色和混色底。小字号状态文字与 badge 共用 --ink-secondary 前景，不与 --text-3 混用。--ring 跟随 accent，供焦点使用。
 
 ## 字体和节奏
 

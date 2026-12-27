@@ -30,6 +30,10 @@
   gap: 2px;
   padding-bottom: var(--sp-5);
 }
+.settings .hint.faint,
+.settings .row-hint {
+  color: var(--ink-secondary);
+}
 .settings-group h4 {
   margin: var(--sp-4) 0 var(--sp-1);
   padding: 0 10px var(--sp-2);
@@ -77,7 +81,7 @@
   font-size: var(--text-detail);
 }
 .tray-row > button:where(:not(.ui-chip, .ui-switch, [aria-pressed], [role="switch"], [role="combobox"])) {
-  color: var(--text-3);
+  color: var(--ink-secondary);
   padding: 2px 5px;
   border-radius: var(--r-xs);
 }

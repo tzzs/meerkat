@@ -114,7 +114,7 @@
 
 .status {
   font-size: var(--text-caption);
-  color: var(--text-3);
+  color: var(--ink-secondary);
   display: inline-flex;
   align-items: center;
   gap: 6px;

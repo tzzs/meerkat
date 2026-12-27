@@ -202,6 +202,17 @@
   color: var(--tone, var(--text));
   background: color-mix(in srgb, var(--tone, var(--text)) 16%, transparent);
 }
+/* Reserve the status as one phrase before letting the strip scroll. */
+.tabbar .status {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 1120px) {
+  .ui-tab {
+    padding-inline: var(--sp-2);
+  }
+}
+
 /* The left dot each tab carries: its own metric's colour, so the bar reads as a set of hues
    before anything is selected. */
 .ui-tab::before {

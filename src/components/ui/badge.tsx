@@ -11,12 +11,12 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-surface-3 text-[color:var(--badge-muted)]",
+        default: "bg-surface-3 text-[color:var(--ink-secondary)]",
         accent: "bg-accent-tint text-[color:var(--badge-accent)]",
-        faint: "bg-surface-2 text-[color:var(--badge-muted)]",
+        faint: "bg-surface-2 text-[color:var(--ink-secondary)]",
         danger: "bg-danger-tint text-[color:var(--badge-danger)]",
         warn: "bg-warn-tint text-[color:var(--badge-warn)]",
-        note: "border border-dashed border-current bg-transparent text-[color:var(--badge-muted)]",
+        note: "border border-dashed border-current bg-transparent text-[color:var(--ink-secondary)]",
       },
     },
     defaultVariants: { variant: "default" },

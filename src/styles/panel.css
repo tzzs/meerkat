@@ -41,8 +41,7 @@
   gap: var(--sp-2);
   padding: 10px 12px 8px;
   border-bottom: 1px solid var(--line);
-  /* The header, the tiles and the tab strip are the panel's chrome: they keep their height.
-     Only the app list gives up rows when the work area cannot hold the whole card. */
+  /* Keep window controls reachable even when both content sections need to scroll. */
   flex: none;
 }
 /* The chip name takes whatever room is left and ellipsises; the memory total never yields. */
@@ -91,7 +90,16 @@
   padding: 10px 12px;
   display: grid;
   gap: 8px;
+  /* Preserve intrinsic tile height. A shrinking grid can clip the value above its sparkline. */
+  grid-auto-rows: max-content;
   flex: none;
+  /* Leave room for the outer margins, header and navigation even on detail tabs. */
+  max-height: calc(100vh - 112px);
+  overflow-y: auto;
+}
+.panel:has(.panel-apps) .panel-metrics {
+  /* Reserve another two application rows in the overview. */
+  max-height: calc(100vh - 184px);
 }
 .panel-metrics.tiles {
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
@@ -128,7 +136,7 @@
 .tile-label {
   font-size: var(--text-badge);
   letter-spacing: 0.02em;
-  color: var(--text-3);
+  color: var(--ink-secondary);
   white-space: nowrap;
 }
 .tile-value {
@@ -178,12 +186,16 @@
   border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  /* The one flex child allowed to give up height: rows drop whole before the tab strip moves. */
+  /* The work area can be shorter than the reported screen. Keep every row reachable. */
   flex: 0 1 auto;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  scroll-snap-type: y proximity;
+  scroll-padding-top: var(--sp-1);
 }
 .panel-app {
+  flex: none;
+  scroll-snap-align: start;
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) 74px 46px 18px;
   align-items: center;
@@ -239,6 +251,27 @@
 .panel-open-tab:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
   outline-offset: -2px;
+}
+
+/* Save height on short displays without losing any metric or the tab strip. */
+@media (max-height: 480px) {
+  .panel-metrics.tiles {
+    padding-block: var(--sp-1);
+    gap: var(--sp-1);
+  }
+  .tile {
+    padding-block: 3px;
+  }
+  .panel-apps {
+    padding-top: 6px;
+    scroll-padding-top: 6px;
+  }
+  .panel-app {
+    padding-block: 7px;
+  }
+  .tile-spark {
+    height: 14px;
+  }
 }
 
 .panel-tabs {
