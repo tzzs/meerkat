@@ -138,10 +138,11 @@ export function HistoryTab() {
           ranking: <RankingCard range={range} by={by} />,
           events: (
             <Card
-              title={t("history.events")}
+              title={t("section.history.events")}
               right={
                 <ToggleGroup
                   type="single"
+                  aria-label={t("history.eventsScope")}
                   value={problemsOnly ? "problems" : "all"}
                   onValueChange={(next) => next && setProblemsOnly(next === "problems")}
                 >
@@ -332,7 +333,7 @@ function TimelineChart({
         <span className="timeline-key">
           <i className="tick" />
           <i className="tick problem" />
-          {t("history.events")}
+          {t("section.history.events")}
         </span>
         <span className="timeline-grow" />
         {zoomable && (

@@ -17,12 +17,24 @@ import type { StartupBackup, StartupErrorCode, StartupItem, StartupSnapshot, Sta
 import { useStore } from "../lib/store";
 import type { Key } from "../i18n/en";
 import { Button } from "./ui/button";
+import { Alert } from "./ui/alert";
 import { Badge } from "./ui/badge";
+import { Switch } from "./ui/switch";
 import { Card, Pill } from "./ui";
+import { Hint } from "./ui/tooltip";
 import { Dialog, DialogActions, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
-type ToolId = "sound" | "bluetooth" | "perf" | "startup";
+export type ToolId = "sound" | "bluetooth" | "perf" | "startup";
+
+/** The pages the Tools page holds. Sound, Bluetooth and Performance were tabs of the window's
+ *  own bar until the bar grew past the number keys a keyboard has. */
+const TOOL_PAGES: readonly ToolId[] = ["sound", "bluetooth", "perf", "startup"];
+
+/** Whether a name is one of the tool pages. */
+export function isToolPage(id: string | null | undefined): id is ToolId {
+  return typeof id === "string" && (TOOL_PAGES as readonly string[]).includes(id);
+}
 
 const TOOL_ICONS: Record<ToolId, ReactNode> = {
   sound: <Volume2 size={22} strokeWidth={1.8} />,
@@ -37,6 +49,40 @@ const TOOLS: Array<{ id: ToolId; name: Key; description: Key }> = [
   { id: "perf", name: "tools.perf.name", description: "tools.perf.description" },
   { id: "startup", name: "tools.startup.name", description: "tools.startup.description" },
 ];
+
+/**
+ * The frame a tool page sits in: the way back to the Tools page, and the page itself. Every
+ * tool page has one, so that they are all left the same way and all say where they are.
+ */
+export function ToolPage({
+  title,
+  subtitle,
+  onBack,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  onBack: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useStore();
+  return (
+    <div className="stack tools-page">
+      <header className="tools-heading">
+        <Hint label={t("nav.back")}>
+          <Button variant="mute" aria-label={t("nav.back")} onClick={onBack}>
+            <ArrowLeft size={16} aria-hidden="true" />
+          </Button>
+        </Hint>
+        <div>
+          <h1>{title}</h1>
+          {subtitle && <p className="muted">{subtitle}</p>}
+        </div>
+      </header>
+      {children}
+    </div>
+  );
+}
 
 export function ToolsTab({ onOpenTool }: { onOpenTool: (tool: ToolId) => void }) {
   const { t } = useStore();
@@ -93,19 +139,16 @@ function StartupSwitch({
   label: string;
   describedBy?: string;
 }) {
+  // The shared switch, not a hand-rolled one: it is a native checkbox, so the label names it,
+  // Space toggles it, and the track and the knob come from the same rule as the settings rows.
   return (
-    <button
-      type="button"
-      role="switch"
-      className="startup-switch"
-      aria-checked={item.enabled}
+    <Switch
+      checked={item.enabled}
       aria-label={label}
       aria-describedby={describedBy}
       disabled={!item.canToggle || pending || item.protected}
-      onClick={onToggle}
-    >
-      <span />
-    </button>
+      onCheckedChange={onToggle}
+    />
   );
 }
 
@@ -193,18 +236,7 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
   const deletedBackups = snapshot?.backups.filter((backup) => backup.operation === "delete") ?? [];
 
   return (
-    <div className="stack startup-page">
-      <header className="startup-heading">
-        <Button variant="chip" className="startup-back" onClick={onBack}>
-          <ArrowLeft size={16} aria-hidden />
-          {t("startup.back")}
-        </Button>
-        <div>
-          <h1>{t("startup.title")}</h1>
-          <p className="muted">{t("startup.subtitle")}</p>
-        </div>
-      </header>
-
+    <ToolPage title={t("startup.title")} subtitle={t("startup.subtitle")} onBack={onBack}>
       <div className="startup-toolbar">
         <label className="startup-search">
           <Search size={14} aria-hidden="true" />
@@ -255,20 +287,14 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
         </span>
       </div>
 
-      {loadError && (
-        <p className="startup-alert" role="alert">
-          {loadError}
-        </p>
-      )}
+      {loadError && <Alert>{loadError}</Alert>}
       {actionError && !items.some((item) => item.id === actionError.id) && (
-        <p className="startup-alert" role="alert">
-          {actionError.message}
-        </p>
+        <Alert>{actionError.message}</Alert>
       )}
       {snapshot?.warnings.map((warning) => (
-        <p key={`${warning.source ?? "all"}:${warning.code}`} className="startup-warning" role="status">
+        <Alert key={`${warning.source ?? "all"}:${warning.code}`} variant="warning">
           {t("startup.warning", { reason: warningText(t, warning) })}
-        </p>
+        </Alert>
       ))}
 
       <div className="startup-table-wrap">
@@ -442,6 +468,6 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
           </DialogActions>
         </DialogContent>
       </Dialog>
-    </div>
+    </ToolPage>
   );
 }

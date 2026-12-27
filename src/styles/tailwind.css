@@ -108,5 +108,6 @@
   --font-display: var(--font-display);
   --font-num: var(--font-num);
 
-  --shadow-card: var(--shadow);
+  --shadow-card: var(--card-shadow);
+  --shadow-popover: var(--shadow);
 }

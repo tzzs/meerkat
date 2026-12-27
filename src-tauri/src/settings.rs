@@ -262,16 +262,27 @@ pub const PANEL_METRICS: [MetricKind; 6] = [
     MetricKind::Battery,
 ];
 
+/// The sections each tab is made of, in the order the window draws them.
+///
+/// This is the Rust half of the window's authority (`src/lib/sections.ts`): the two lists
+/// have to name the same sections in the same order, or the window draws the sections in the
+/// order this file happened to write to disk. The test below reads the TypeScript file and
+/// proves the two have not drifted apart.
+///
+/// The list used to hold twelve ids the window has never drawn — a `summary` and an
+/// `insights` card on the overview, a `load` and a `userSystem` row on the processor, and so
+/// on — and it put three tabs in an order of its own. Those ids could only ever sit in a
+/// settings file, waiting for a card that was never going to be drawn.
 pub fn default_sections(tab: &str) -> Vec<SectionConfig> {
     let ids: Vec<&str> = match tab {
-        "overview" => vec!["summary", "charts", "topApps", "worthALook", "runaway", "storage", "insights", "byHour"],
+        "overview" => vec!["charts", "topApps", "worthALook", "runaway", "storage", "byHour"],
         "history" => vec!["timeline", "ranking", "events"],
-        "cpu" => vec!["load", "perCore", "userSystem", "history", "apps"],
-        "memory" => vec!["apps", "breakdown", "pressure", "commit", "history"],
-        "disk" => vec!["rate", "volumes", "storageMap", "today", "history", "apps"],
-        "network" => vec!["rate", "adapters", "totals", "ports", "history", "connections"],
-        "gpu" => vec!["utilisation", "adapters", "memory", "history", "apps"],
-        "battery" => vec!["charge", "health", "power", "history"],
+        "cpu" => vec!["perCore", "history", "apps"],
+        "memory" => vec!["apps", "breakdown", "history"],
+        "disk" => vec!["today", "volumes", "storageMap", "history", "apps"],
+        "network" => vec!["totals", "adapters", "history", "ports", "connections"],
+        "gpu" => vec!["adapters", "apps", "history"],
+        "battery" => vec!["power", "history"],
         "sound" => vec!["output", "apps", "input"],
         "bluetooth" => vec!["devices"],
         "perf" => vec!["setup", "live", "history"],
@@ -603,6 +614,52 @@ fn as_value(settings: &Settings) -> Value {
 mod tests {
     use super::*;
 
+    /// The window's authority for what a tab is made of: `src/lib/sections.ts`. It is read at
+    /// compile time, so the Rust defaults cannot drift away from the sections the UI draws
+    /// without the test below failing.
+    const TS_SECTION_TREE: &str = include_str!("../../src/lib/sections.ts");
+
+    /// The tabs the window has sections for, and the section ids it lists for each, read out
+    /// of the TypeScript authority. The file is read as text rather than imported: the list is
+    /// a handful of lines of object literal, and a parser for it is cheaper than a build step
+    /// that generates Rust from it.
+    fn ts_section_tree() -> Vec<(String, Vec<String>)> {
+        let mut tree: Vec<(String, Vec<String>)> = Vec::new();
+        let mut in_tree = false;
+        for line in TS_SECTION_TREE.lines() {
+            let line = line.trim();
+            if line.starts_with("export const SECTION_TREE") {
+                in_tree = true;
+                continue;
+            }
+            if !in_tree {
+                continue;
+            }
+            if line.starts_with('}') {
+                break;
+            }
+            let Some((tab, ids)) = line.split_once(':') else {
+                continue;
+            };
+            // Only the list of ids is a tab; a comment or a line of prose is not.
+            if !ids.trim_start().starts_with('[') {
+                continue;
+            }
+            let ids = ids
+                .trim()
+                .trim_end_matches(',')
+                .trim_start_matches('[')
+                .trim_end_matches(']');
+            let ids: Vec<String> = ids
+                .split(',')
+                .map(|id| id.trim().trim_matches('"').to_string())
+                .filter(|id| !id.is_empty())
+                .collect();
+            tree.push((tab.trim().to_string(), ids));
+        }
+        tree
+    }
+
     // Settings has no PartialEq on purpose (it is a wire shape), so equality is compared on the
     // bytes that would actually be written to disk.
     fn raw(s: &Settings) -> String {
@@ -674,6 +731,52 @@ mod tests {
         assert_eq!(sound, vec!["output", "apps", "input"]);
     }
 
+    // The Rust defaults and the window's sections are one list, not two. They had drifted: the
+    // Rust side named twelve ids the window has never drawn, and put three tabs in an order
+    // of its own, so the window drew its cards in the order this file happened to write to
+    // disk. Reading the window's own list is what keeps the two from drifting again.
+    #[test]
+    fn the_defaults_are_the_sections_the_window_draws() {
+        let tree = ts_section_tree();
+        let tabs: Vec<&str> = tree.iter().map(|(tab, _)| tab.as_str()).collect();
+        let with_sections: Vec<&str> = TAB_IDS.iter().copied().filter(|id| *id != "tools").collect();
+        assert_eq!(tabs, with_sections, "the tabs with sections and the tabs in the window differ");
+
+        let mut total = 0;
+        for (tab, ids) in &tree {
+            let rust: Vec<String> = default_sections(tab).into_iter().map(|s| s.id).collect();
+            assert_eq!(&rust, ids, "{tab}: the default and the window's sections have drifted apart");
+            total += ids.len();
+        }
+        assert_eq!(total, 37, "the window has 37 sections; a new one belongs on both sides");
+        assert!(default_sections("tools").is_empty(), "the tools tab is a list of tools, not cards");
+    }
+
+    // A file written by a build whose defaults were wrong still has to come out as the user
+    // left it: their order, their hidden cards, and nothing they never had.
+    #[test]
+    fn a_file_from_the_older_defaults_keeps_the_order_the_user_chose() {
+        let mut settings = Settings::default();
+        settings.window.tabs = vec![TabConfig {
+            id: "disk".into(),
+            visible: true,
+            sections: vec![
+                SectionConfig { id: "history".into(), visible: true },
+                SectionConfig { id: "rate".into(), visible: false },
+                SectionConfig { id: "storageMap".into(), visible: true },
+                SectionConfig { id: "volumes".into(), visible: true },
+            ],
+        }];
+        settings.sanitize();
+        let disk = tab(&settings, "disk");
+        assert_eq!(
+            ids(&disk.sections),
+            vec!["history", "storageMap", "volumes", "today", "apps"],
+            "the user's order is kept, the ids this build does not know are dropped, and the rest are appended"
+        );
+        assert!(!disk.sections.iter().any(|s| s.id == "rate"), "an id with no card is left out");
+    }
+
     #[test]
     fn a_settings_file_that_cannot_be_read_falls_back_without_losing_it() {
         let dir = temp_dir("corrupt");
@@ -706,7 +809,9 @@ mod tests {
 
     // What a version-1 install has on disk after the user has customised a few things: the old
     // CPU default, the bogus "sound" panel tile, no "sound" tab, an overview that predates its
-    // last section, and a reordered, partly hidden tab list.
+    // last section, and a reordered, partly hidden tab list. The sections it names include the
+    // ids the window has since stopped drawing ("summary", "load", "userSystem"), so the file
+    // also says what happens to them.
     fn v1_file() -> Value {
         let mut file = serde_json::to_value(Settings::default()).unwrap();
         file["version"] = Value::from(1);
@@ -723,7 +828,7 @@ mod tests {
         file["window"]["tabs"] = serde_json::json!([
             { "id": "cpu", "visible": true, "sections": [
                 { "id": "history", "visible": true }, { "id": "load", "visible": false },
-                { "id": "perCore", "visible": true }, { "id": "userSystem", "visible": true },
+                { "id": "perCore", "visible": false }, { "id": "userSystem", "visible": true },
                 { "id": "apps", "visible": true } ] },
             { "id": "overview", "visible": true, "sections": [
                 { "id": "summary", "visible": true }, { "id": "charts", "visible": true },
@@ -778,13 +883,17 @@ mod tests {
         );
         assert_eq!(
             ids(&tab(&settings, "overview").sections),
-            vec!["summary", "charts", "topApps", "worthALook", "storage", "runaway", "insights", "byHour"],
-            "a section added since is appended"
+            vec!["charts", "topApps", "worthALook", "storage", "runaway", "byHour"],
+            "a section added since is appended, and one the window no longer draws is left out"
         );
         let cpu = tab(&settings, "cpu");
-        assert_eq!(ids(&cpu.sections), vec!["history", "load", "perCore", "userSystem", "apps"]);
+        assert_eq!(
+            ids(&cpu.sections),
+            vec!["history", "perCore", "apps"],
+            "the order the user chose is kept, and the ids with no card are left out"
+        );
         assert!(!cpu.sections[1].visible, "a hidden section stays hidden");
-        assert_eq!(ids(&tab(&settings, "memory").sections), vec!["apps", "breakdown", "pressure", "commit", "history"]);
+        assert_eq!(ids(&tab(&settings, "memory").sections), vec!["apps", "breakdown", "history"]);
 
         // The file itself was rewritten, and the old one kept.
         let on_disk: Value = serde_json::from_str(&fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
@@ -1062,7 +1171,7 @@ mod tests {
         assert!(!settings.window.tabs[1].visible);
         assert_eq!(
             ids(&settings.window.tabs[0].sections),
-            vec!["totals", "rate", "adapters", "ports", "history", "connections"]
+            vec!["totals", "adapters", "history", "ports", "connections"]
         );
         assert!(!settings.window.tabs[0].sections[0].visible);
         assert_eq!(ids(&settings.panel.tiles), vec!["gpu", "cpu", "memory", "disk", "network", "battery"]);

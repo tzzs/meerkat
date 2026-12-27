@@ -5,19 +5,36 @@
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  /* Vitals' figures are a rounded face with tabular figures, not a monospace: a monospace reads
-     as a terminal, and every other app on the machine is not one. Windows has no SF Pro Rounded,
-     so this falls back to the Variable Display face, which is at least proportional and round. */
+  /* Tabular figures keep columns stable while a proportional display face fits Windows UI. */
   --font-figure: "Segoe UI Variable Display", "SF Pro Rounded", ui-rounded, "Segoe UI Variable Text",
     "Segoe UI", system-ui, sans-serif;
   --font-num: var(--font-figure);
+
+  --text-badge: 10.5px;
+  --text-caption: 11px;
+  --text-chip: 11.5px;
+  --text-detail: 12px;
+  --text-control: 12.5px;
+  --text-body: 13px;
+  --text-title: 15px;
+  --text-stat: 18px;
+  --text-metric: 21px;
+  --text-hero: 44px;
+  --weight-medium: 500;
+  --weight-value: 550;
+  --weight-strong: 600;
+  --weight-heading: 650;
+  --weight-figure: 700;
+  --leading-body: 1.45;
+  --leading-relaxed: 1.5;
+  --leading-tight: 1.1;
+  --leading-figure: 1;
 
   --r-xs: 4px;
   --r-sm: 7px;
   --r-md: 11px;
   --r-lg: 16px;
-  /* Vitals' card radius. An 18px card next to a 7px pill is what makes the hierarchy read at a
-     glance, where a uniform 11px flattens it. */
+  /* An 18px card separates groups at a glance beside smaller 7px controls. */
   --r-card: 18px;
   --r-row: 12px;
   --r-panel: 28px;
@@ -30,25 +47,20 @@
   --sp-5: 22px;
   --sp-6: 30px;
 
-  /* Vitals' three curves: a meter and a bar ride `.2,.7,.2,1` and take 600ms, because a slow
-     bar reads as a measurement while a fast one reads as a twitch. */
+  /* A 600ms ease lets readings settle between samples without twitching. */
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --t-fast: 200ms var(--ease);
   --t-med: 350ms var(--ease);
   --t-bar: 600ms var(--ease);
   --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
 
-  /* macOS blue, as Vitals uses for its accent. */
+  /* Blue distinguishes interactive controls from neutral surfaces. */
   --accent: #0a84ff;
   --accent-ink: #ffffff;
-  /* Not drawn: a hairline border on a card. Vitals layers surfaces by background difference
-     and carries the one 1px ring inside the shadow, which is why its cards look inset rather
-     than outlined. */
+  /* Surface contrast and a 1px shadow ring separate cards without adding layout width. */
   --card-ring: rgba(255, 255, 255, 0.102);
-  --ring-dark: rgba(0, 0, 0, 0.14);
 
-  /* Vitals' per-metric hues. CPU is blue, memory lavender, network green — the green CPU this
-     used to have was the single most visible difference from the reference. */
+  /* Stable hues connect CPU, memory and network readings across views. */
   --m-cpu: #3987e5;
   --m-memory: #9085e9;
   --m-disk: #c98500;
@@ -72,6 +84,11 @@
 
 :root,
 [data-theme="dark"] {
+  --badge-muted: #bcbcc4;
+  --badge-danger: #ffaaa4;
+  --badge-accent: #91caff;
+  --badge-warn: #ffda83;
+  /* The window chrome around the app: the title bar and the frame the app sits in. */
   --window-bg: #1b1d20;
   --window-accent: #75baff;
   --bg: #131315;
@@ -86,7 +103,16 @@
   --glass: rgba(26, 26, 29, 0.86);
 }
 
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
 [data-theme="light"] {
+  color-scheme: light;
+  --badge-muted: #55555b;
+  --badge-danger: #971d18;
+  --badge-accent: #004990;
+  --badge-warn: #754500;
   --window-bg: #fafbfc;
   --window-accent: #005fb8;
   --bg: #f5f5f7;
@@ -118,6 +144,11 @@
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
+    color-scheme: light;
+    --badge-muted: #55555b;
+    --badge-danger: #971d18;
+    --badge-accent: #004990;
+    --badge-warn: #754500;
     --window-bg: #fafbfc;
     --window-accent: #005fb8;
     --bg: #f5f5f7;
@@ -136,6 +167,7 @@
     --line: rgba(0, 0, 0, 0.078);
     --line-strong: rgba(0, 0, 0, 0.16);
     --shadow: 0 30px 80px -20px rgba(15, 30, 70, 0.28), 0 0 0 1px var(--card-ring);
+    /* Light takes the same hues one step deeper, or they wash out on white. */
     --m-cpu: #2a78d6;
     --m-memory: #4a3aa7;
     --m-disk: #eda100;
@@ -147,8 +179,8 @@
   }
 }
 
-/* Keep the tray's palette independent. Resolve these roles on the same root as
-   the Tailwind aliases so controls and portals follow the window theme. */
+/* Keep the window chrome's palette independent of the app's. Resolve these roles on the same
+   root as the Tailwind aliases so controls and portals follow the window theme. */
 :root[data-meerkat="window"][data-theme="light"] { color-scheme: light; }
 :root[data-meerkat="window"][data-theme="dark"] { color-scheme: dark; }
 

@@ -1,0 +1,388 @@
+/* ---------- metric cards (overview) ---------- */
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr));
+  min-width: 0;
+  background: var(--surface-group);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+
+.metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  text-align: left;
+  padding: var(--sp-3);
+  transition: background var(--t-fast);
+  position: relative;
+}
+.metric-card:hover {
+  background: var(--surface-2);
+}
+/*
+ * The card is a button that opens its metric's tab, so the keyboard reaches it and has to
+ * see where it is. The reset gives a plain button no focus ring of its own, so it is set
+ * here; the offset is outward because the grid's gap is wider than the ring.
+ */
+.metric-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.metric-card .chart {
+  height: 30px;
+  margin-top: auto;
+}
+.metric-top {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-1);
+}
+.metric-top .metric-value {
+  margin-inline-start: auto;
+}
+.metric-label {
+  font-size: var(--text-detail);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+  flex: none;
+}
+.metric-value {
+  font-family: var(--font-figure);
+  font-size: var(--text-metric);
+  font-weight: var(--weight-figure);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.metric-sub {
+  font-size: var(--text-caption);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- charts ---------- */
+
+.chart {
+  display: block;
+  width: 100%;
+  height: 56px;
+  overflow: visible;
+}
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.history .chart {
+  height: 110px;
+}
+.history-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-badge);
+}
+/* A card with two series (read and write, down and up) stacks them on one time axis. */
+.history-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.history-stats {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-3);
+  font-size: var(--text-caption);
+}
+.history-label {
+  color: var(--text-2);
+  font-weight: var(--weight-strong);
+}
+.history-figures {
+  margin-left: auto;
+}
+/* The plot is stretched to its card, so its floor is what tells a quiet series from a missing one. */
+.history-plot {
+  border-bottom: 1px solid var(--line-strong);
+}
+.chart-placeholder {
+  height: 110px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-sm);
+  color: var(--text-3);
+  font-size: var(--text-chip);
+}
+
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: 100%;
+}
+.bar-segment {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 1px;
+  opacity: 0.8;
+}
+
+.rate-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: var(--sp-4);
+}
+.rate-label {
+  display: block;
+  font-size: var(--text-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  margin-bottom: 2px;
+}
+
+/* ---------- core grid ---------- */
+
+.core-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 5px;
+  align-items: flex-end;
+}
+.core {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 16px;
+}
+.core-track {
+  width: 10px;
+  height: 58px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.core-fill {
+  width: 100%;
+  background: linear-gradient(180deg, var(--m-cpu), color-mix(in srgb, var(--m-cpu) 45%, transparent));
+  border-radius: 3px;
+  transition: height var(--t-fast);
+}
+.core-index {
+  font-size: 9px;
+  color: var(--text-3);
+  font-family: var(--font-num);
+}
+
+/* ---------- stats, meters, legends ---------- */
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.stat:last-child {
+  border-bottom: 0;
+}
+.stat-label {
+  font-size: var(--text-caption);
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.stat-value {
+  font-size: var(--text-stat);
+  font-weight: var(--weight-heading);
+}
+.stat-sub {
+  font-size: var(--text-caption);
+  color: var(--text-3);
+}
+
+.meter {
+  height: 6px;
+  border-radius: 3px;
+  /* A faint track in the fill hue connects remaining capacity to its meter. */
+  background: color-mix(in srgb, var(--tone, var(--text-3)) 14%, transparent);
+  overflow: hidden;
+}
+.meter-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 3px;
+  /* Scaled, not resized. Every row redraws its meter on every sample, and animating `width`
+     makes the browser lay the whole list out each time; a transform is composited. */
+  transform-origin: left center;
+  /* A 600ms transition smooths sample changes without hiding the next reading. */
+  transition: transform var(--t-bar);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  font-size: var(--text-caption);
+  color: var(--text-2);
+  margin-top: var(--sp-2);
+}
+.swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 5px;
+}
+.swatch.user,
+.split.user {
+  background: var(--m-cpu);
+}
+.swatch.sys,
+.split.sys {
+  background: color-mix(in srgb, var(--m-cpu) 45%, var(--surface-3));
+}
+
+.split-bar {
+  display: flex;
+  height: 10px;
+  gap: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-3);
+}
+.split {
+  display: block;
+  min-width: 2px;
+}
+.split.idle {
+  background: transparent;
+}
+
+.breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.break-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 96px;
+  align-items: center;
+  gap: var(--sp-3);
+}
+/* A network card: name, link state, capacity, and both directions of traffic. Its own grid
+   because .break-row's middle column is sized for a meter, and a badge dropped into it is
+   stretched to the full width of the card. */
+.adapter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 78px 108px 108px;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.adapter-speed,
+.adapter-rate {
+  text-align: right;
+  font-size: var(--text-detail);
+  white-space: nowrap;
+}
+.break-label {
+  font-size: var(--text-detail);
+  color: var(--text-2);
+}
+.break-value {
+  text-align: right;
+  font-size: var(--text-detail);
+}
+
+.volume {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.volume:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.volume-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  font-size: var(--text-detail);
+}
+.volume-value {
+  margin-left: auto;
+}
+.adapter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+}
+
+/* ---------- graphics ---------- */
+
+/* The three readings a graphics card is watched for, in the order they get asked: how busy,
+   how full, how hot. The load card keeps the widest column because it carries the chart. */
+.gpu-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+  background: var(--surface-group);
+  border-radius: var(--r-md);
+}
+.gpu-row > * {
+  min-width: 0;
+}
+/* Under this width three readings side by side squeeze the figures into a 200px column, so
+   the load card takes the first row and the other two share the second. */
+@media (max-width: 1040px) {
+  .gpu-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .gpu-row > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 460px) {
+  .gpu-row { grid-template-columns: minmax(0, 1fr); }
+}
+/* Which chip a reading belongs to: small, beside the figure. */
+.gpu-caption {
+  font-size: var(--text-caption);
+}
+
+/* One adapter per line: its name, its load with the meter, then the figures only the vendor
+   library reports. The fixed columns are what lets two chips be read against each other. */
+.gpu-adapter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 1.5fr) 148px 62px 52px 58px;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.gpu-adapter-row .num {
+  text-align: right;
+  font-size: var(--text-detail);
+}
+.gpu-adapter-head {
+  padding-bottom: 2px;
+}
+.gpu-adapter-head > span {
+  text-align: right;
+}

@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, FolderOpen, X } from "lucide-react";
 import { cpuDisplay, formatBytes, formatDuration, formatPercent, formatRate, formatTime } from "../lib/format";
-import { ipc } from "../lib/ipc";
+import { ipc, type IpcOutcome } from "../lib/ipc";
 import { quitMessageKey } from "../lib/quit";
 import { buildSeries, formatAxisTime, historyCeiling } from "../lib/series";
 import { useStore, type AppSeed } from "../lib/store";
 import { appLabel } from "../lib/apps";
-import { useLoaded } from "../lib/use-loaded";
+import { useOutcome, type Loaded } from "../lib/use-loaded";
 import type { AppInfo, AppPoint, HistoryPoint, Priority, ProcessRow, WslMemory } from "../lib/types";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { AppIcon, HistoryPlot, Stat } from "./ui";
@@ -20,31 +20,37 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
+import { EmptyState } from "./ui/empty-state";
 import { ToggleChip, ToggleGroup } from "./ui/toggle-group";
 import { Sheet, SheetClose, SheetContent } from "./ui/sheet";
 import { Hint } from "./ui/tooltip";
 
-/** The processes behind the open app, refreshed while the sheet is up and not otherwise. */
-function useProcesses(key: string | null): ProcessRow[] {
-  const [rows, setRows] = useState<ProcessRow[]>([]);
-  useEffect(() => {
-    setRows([]);
-    if (!key) return;
-    let alive = true;
-    const load = () => void ipc.appProcesses(key).then((next) => alive && next.length > 0 && setRows(next));
-    load();
-    const tick = () => {
-      if (document.visibilityState !== "hidden") load();
-    };
-    const timer = window.setInterval(tick, 1500);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [key]);
-  return rows;
+/** The absence of rows and points, so the charts and lists keep the same array identity
+ * between reads instead of seeing a new empty one on every render. */
+const NO_POINTS: AppPoint[] = [];
+const NO_ROWS: ProcessRow[] = [];
+
+/**
+ * The processes behind the open app, refreshed while the sheet is up and not otherwise.
+ *
+ * The read keeps its failures: an empty list and a refused read are different answers, and the
+ * sheet used to draw the same "…" for both.
+ */
+function useProcesses(key: string | null): {
+  rows: ProcessRow[];
+  read: Loaded<ProcessRow[]>;
+  refresh: () => void;
+} {
+  const read = useOutcome(
+    () =>
+      key
+        ? ipc.appProcessesOutcome(key)
+        : Promise.resolve<IpcOutcome<ProcessRow[]>>({ status: "value", value: [] }),
+    [key],
+    key ? 1500 : 0,
+  );
+  const rows = read.state.status === "ready" ? (read.state.value ?? NO_ROWS) : NO_ROWS;
+  return { rows, read: read.state, refresh: read.refresh };
 }
 
 /** An app that is not running, as far as the detail sheet needs: a name and a file, no figures. */
@@ -86,7 +92,8 @@ const HISTORY_RANGES = [
 function AppHistory({ appKey }: { appKey: string }) {
   const { t, units, snapshot } = useStore();
   const [range, setRange] = useState<number>(86_400);
-  const points = useLoaded(() => ipc.appSeries(appKey, range), [] as AppPoint[], [appKey, range]);
+  const history = useOutcome(() => ipc.appSeriesOutcome(appKey, range), [appKey, range]);
+  const points = history.state.status === "ready" ? (history.state.value ?? NO_POINTS) : NO_POINTS;
   const toMs = snapshot?.takenAtMs ?? Date.now();
   const fromMs = toMs - range * 1000;
   const bucketSeconds = useMemo(() => {
@@ -117,7 +124,12 @@ function AppHistory({ appKey }: { appKey: string }) {
     <section>
       <div className="flex items-center justify-between gap-2">
         <h4 className="section-title">{t("history.appHistory")}</h4>
-        <ToggleGroup type="single" value={String(range)} onValueChange={(next) => next && setRange(Number(next))}>
+        <ToggleGroup
+          type="single"
+          aria-label={t("toggle.group")}
+          value={String(range)}
+          onValueChange={(next) => next && setRange(Number(next))}
+        >
           {HISTORY_RANGES.map((r) => (
             <ToggleChip key={r.seconds} value={String(r.seconds)}>
               {t(r.key)}
@@ -125,8 +137,22 @@ function AppHistory({ appKey }: { appKey: string }) {
           ))}
         </ToggleGroup>
       </div>
-      {!cpuBuilt.stats || !memBuilt.stats ? (
-        <p className="empty faint">{t("history.appHistoryEmpty")}</p>
+      {history.state.status === "loading" ? (
+        <EmptyState kind="loading" title={t("state.loading")} />
+      ) : history.state.status === "failed" ? (
+        <EmptyState
+          kind="error"
+          title={t("state.failed", { reason: history.state.error })}
+          action={
+            <Button variant="chip" className="border-input" onClick={history.refresh}>
+              {t("action.retry")}
+            </Button>
+          }
+        />
+      ) : history.state.status === "disconnected" ? (
+        <EmptyState kind="error" title={t("state.disconnected")} />
+      ) : !cpuBuilt.stats || !memBuilt.stats ? (
+        <EmptyState kind="empty" title={t("history.appHistoryEmpty")} />
       ) : (
         <>
           <div className="stat-label mt-2">{t("metric.cpu")}</div>
@@ -502,55 +528,78 @@ export function AppDetailSheet() {
           {running && (
           <section>
             <h4 className="section-title">
-              {t("label.processes")} · {processes.length || app.processCount}
+              {t("label.processes")} · {processes.rows.length || app.processCount}
             </h4>
             <div className="divide-y divide-[var(--line)]">
-              {processes.map((row) => {
-                const command = row.commandLine.join(" ");
-                const canEndRow = app.canQuit && row.canQuit;
-                return (
-                  <div key={row.pid} className="group py-1.5">
-                    <div className="flex items-center gap-2 text-[12.5px]">
-                      <span className="min-w-0 flex-1 truncate">
-                        {row.name} <span className="font-num text-[11px] text-ink-3">{row.pid}</span>
-                      </span>
-                      <span className="w-14 text-right font-num text-[11.5px] text-ink-2">
-                        {formatPercent(cpuDisplay(row.cpuPercent, units), units.locale, row.cpuPercent >= 10 ? 0 : 1)}
-                      </span>
-                      <span className="w-[72px] text-right font-num text-[11.5px]">{formatBytes(row.memoryBytes, units)}</span>
-                      {canEndRow && (
-                        <Hint label={t("detail.quitProcess", { pid: row.pid })}>
-                          <button
-                            type="button"
-                            className="row-quit opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
-                            aria-label={t("detail.quitProcess", { pid: row.pid })}
-                            onClick={() => setQuitProc({ row, preferForce: false })}
-                          >
-                            ×
-                          </button>
+              {processes.read.status === "loading" ? (
+                <EmptyState kind="loading" title={t("state.loading")} />
+              ) : processes.read.status === "failed" ? (
+                <EmptyState
+                  kind="error"
+                  title={t("state.failed", { reason: processes.read.error })}
+                  action={
+                    <Button variant="chip" className="border-input" onClick={processes.refresh}>
+                      {t("action.retry")}
+                    </Button>
+                  }
+                />
+              ) : processes.read.status === "disconnected" ? (
+                <EmptyState kind="error" title={t("state.disconnected")} />
+              ) : processes.rows.length === 0 ? (
+                <EmptyState kind="empty" title={t("detail.noProcesses")} />
+              ) : (
+                processes.rows.map((row) => {
+                  const command = row.commandLine.join(" ");
+                  const canEndRow = app.canQuit && row.canQuit;
+                  return (
+                    <div key={row.pid} className="group py-1.5">
+                      <div className="flex items-center gap-2 text-[12.5px]">
+                        <span className="min-w-0 flex-1 truncate">
+                          {row.name} <span className="font-num text-[11px] text-ink-3">{row.pid}</span>
+                        </span>
+                        <span className="w-14 text-right font-num text-[11.5px] text-ink-2">
+                          {formatPercent(cpuDisplay(row.cpuPercent, units), units.locale, row.cpuPercent >= 10 ? 0 : 1)}
+                        </span>
+                        <span className="w-[72px] text-right font-num text-[11.5px]">{formatBytes(row.memoryBytes, units)}</span>
+                        {canEndRow && (
+                          <Hint label={t("detail.quitProcess", { pid: row.pid })}>
+                            {/* The shared button rather than `.row-quit`: that class hides itself
+                                until the row it sits in is hovered, and this row is not a `.row`,
+                                so the control was drawn at zero opacity while still taking
+                                clicks. The shared button is visible, says so on hover and focus,
+                                and is a real button, so the keyboard reaches it. */}
+                            <Button
+                              type="button"
+                              variant="tool"
+                              className="hover:bg-danger-tint hover:text-destructive"
+                              aria-label={t("detail.quitProcess", { pid: row.pid })}
+                              onClick={() => setQuitProc({ row, preferForce: false })}
+                            >
+                              <X aria-hidden className="size-3.5" />
+                            </Button>
+                          </Hint>
+                        )}
+                      </div>
+                      <div className="font-num text-[10.5px] text-ink-3">
+                        {t("detail.privateMemory", { value: formatBytes(row.privateBytes, units) })}
+                        {" · "}
+                        {t("detail.threads", { count: row.threads })}
+                        {" · "}
+                        {t("detail.handles", { count: row.handles })}
+                      </div>
+                      {command ? (
+                        <Hint className="max-w-[440px] break-all font-num text-[11px]" label={command}>
+                          <div className="truncate font-num text-[10.5px] text-ink-3">{command}</div>
                         </Hint>
+                      ) : (
+                        <div className="text-[10.5px] text-ink-3">
+                          {row.canQuit ? t("detail.noCommandLine") : t("detail.commandLineHidden")}
+                        </div>
                       )}
                     </div>
-                    <div className="font-num text-[10.5px] text-ink-3">
-                      {t("detail.privateMemory", { value: formatBytes(row.privateBytes, units) })}
-                      {" · "}
-                      {t("detail.threads", { count: row.threads })}
-                      {" · "}
-                      {t("detail.handles", { count: row.handles })}
-                    </div>
-                    {command ? (
-                      <Hint className="max-w-[440px] break-all font-num text-[11px]" label={command}>
-                        <div className="truncate font-num text-[10.5px] text-ink-3">{command}</div>
-                      </Hint>
-                    ) : (
-                      <div className="text-[10.5px] text-ink-3">
-                        {row.canQuit ? t("detail.noCommandLine") : t("detail.commandLineHidden")}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              {processes.length === 0 && <p className="empty faint">…</p>}
+                  );
+                })
+              )}
             </div>
           </section>
           )}

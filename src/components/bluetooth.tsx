@@ -60,7 +60,7 @@ export function BluetoothTab() {
         parts={{
           devices: (
             <Card
-              title={t("bluetooth.devices")}
+              title={t("section.bluetooth.devices")}
               right={
                 <div className="flex items-center gap-2">
                   {rows.length > 0 && (

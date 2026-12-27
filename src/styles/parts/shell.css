@@ -1,0 +1,237 @@
+/* ---------- what a render exception leaves on screen ---------- */
+
+/* Opaque and self-contained: in the tray panel the page behind it is transparent. */
+.crash {
+  margin: 10px 12px 14px;
+  padding: var(--sp-5);
+  max-width: 460px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+[data-meerkat="window"] .crash {
+  margin: 12vh auto 0;
+}
+.crash-title {
+  margin: 0 0 var(--sp-2);
+  font-family: var(--font-display);
+  font-size: var(--text-title);
+  font-weight: var(--weight-heading);
+}
+.crash-body {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--text-control);
+  color: var(--text-2);
+}
+.crash-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* ---------- window chrome ---------- */
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: var(--weight-heading);
+  letter-spacing: -0.01em;
+}
+
+.brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.titlebar .find {
+  flex: 0 1 200px;
+  min-width: 90px;
+  padding: 5px 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-detail);
+  outline: none;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+.titlebar .find:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.perf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--m-danger) 42%, transparent);
+  background: color-mix(in srgb, var(--m-danger) 14%, var(--surface-2));
+  color: var(--text);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+.perf-pill:hover {
+  background: color-mix(in srgb, var(--m-danger) 24%, var(--surface-2));
+}
+.perf-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.perf-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--m-danger);
+  animation: perf-pill-pulse 1.4s ease-in-out infinite;
+}
+@keyframes perf-pill-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .perf-pill-dot {
+    animation: none;
+  }
+}
+
+.status {
+  font-size: var(--text-caption);
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.status.live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.status.off::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 6px var(--sp-5);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-caption);
+  flex: none;
+  background: var(--bg);
+}
+
+/* ---------- layout primitives ---------- */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+@media (max-width: 600px) {
+  .port-row {
+    grid-template-columns: 44px minmax(0, 1fr) 22px;
+    gap: var(--sp-1);
+  }
+  .port-number { grid-column: 1 / 2; }
+  .port-scope { grid-column: 2 / -1; overflow-wrap: anywhere; }
+}
+
+.content-section > header .find {
+  min-width: min(190px, 100%);
+  max-width: 100%;
+}
+
+.content-section > header div:has(> .find) {
+  flex-wrap: wrap;
+}
+
+.stack > .content-section + .content-section {
+  border-top: 1px solid var(--line);
+}
+
+/* Sections sit on the window canvas. Only grouped readings share a fill. */
+.content-section {
+  padding: var(--sp-4) var(--sp-3);
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+.two-col > * {
+  min-width: 0;
+}
+.hero-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  align-items: stretch;
+  background: var(--surface-group);
+  border-radius: var(--r-md);
+}
+.hero-row > * {
+  min-width: 0;
+}
+.break-row {
+  min-width: 0;
+  grid-template-columns: min(36%, 150px) minmax(0, 1fr) minmax(min-content, 96px);
+}
+.breakdown {
+  min-width: 0;
+}
+
+.hero-figure {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-3);
+  margin-bottom: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.huge {
+  font-family: var(--font-figure);
+  font-size: var(--text-hero);
+  font-weight: var(--weight-figure);
+  line-height: var(--leading-figure);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  font-size: var(--text-chip);
+  line-height: var(--leading-relaxed);
+  margin: var(--sp-2) 0 0;
+}
+
+.empty {
+  padding: var(--sp-4) 0;
+  text-align: center;
+  color: var(--text-3);
+  font-size: var(--text-detail);
+}

@@ -95,7 +95,7 @@ export function SoundTab() {
         order={order}
         parts={{
           output: (
-            <Card title={t("sound.output")} right={<Pill>{outputs.length}</Pill>}>
+            <Card title={t("section.sound.output")} right={<Pill>{outputs.length}</Pill>}>
               <div className="mix-list">
                 {outputs.map((endpoint) => (
                   <EndpointRow key={endpoint.id} endpoint={endpoint} hold={hold} />
@@ -105,7 +105,7 @@ export function SoundTab() {
             </Card>
           ),
           apps: (
-            <Card title={t("sound.apps")} right={<Pill>{audio.render.length}</Pill>}>
+            <Card title={t("section.sound.apps")} right={<Pill>{audio.render.length}</Pill>}>
               <div className="mix-list">
                 {sessions.map((session) => (
                   <SessionRow key={`${session.id}-${session.pid}`} session={session} hold={hold} />
@@ -116,7 +116,7 @@ export function SoundTab() {
             </Card>
           ),
           input: (
-            <Card title={t("sound.input")} right={<Pill>{inputs.length}</Pill>}>
+            <Card title={t("section.sound.input")} right={<Pill>{inputs.length}</Pill>}>
               <div className="mix-list">
                 {inputs.map((endpoint) => (
                   <EndpointRow input key={endpoint.id} endpoint={endpoint} hold={hold} />

@@ -31,6 +31,14 @@ const HUES: Record<MetricKind, string> = {
 /** The fewest rows the busiest-apps list shows, so a measured room of nothing is not an empty card. */
 const MIN_APP_ROWS = 3;
 
+/** The panel's one tab panel: the strip chooses what it shows. */
+const PANEL_TAB_PANEL = "panel-tab-panel";
+
+/** The id of a tab in the strip, which the panel it belongs to is named by. */
+function panelTabId(id: PanelTab): string {
+  return `panel-tab-${id}`;
+}
+
 export function PanelApp() {
   const { snapshot, settings, t, units, connected, requestQuit } = useStore();
   const [pinned, setPinned] = useState(false);
@@ -187,6 +195,8 @@ export function PanelApp() {
   const tiles = snapshot ? panelTiles(settings.panel.tiles, snapshot) : [];
   const shown: MetricKind[] = tab === "top" ? tiles : [tab];
   const chip = snapshot ? cleanChipName(snapshot.machine.chipName) : "";
+  // A tab strip is read out by its name, so the strip has one.
+  const tabsLabel = t("panel.tabs");
 
   return (
     <TooltipReset.Provider value={tooltipReset}>
@@ -230,142 +240,156 @@ export function PanelApp() {
         </Hint>
       </header>
 
-      <div className={`panel-metrics ${settings.panel.layout}`}>
-        {snapshot &&
-          shown.map((metric) =>
-            settings.panel.layout === "list" ? (
-              <ListRow key={metric} metric={metric} snapshot={snapshot} t={t} units={units} />
-            ) : (
-              <Tile key={metric} metric={metric} snapshot={snapshot} t={t} units={units} />
-            ),
-          )}
-      </div>
+      {/* The tab strip's content: the tiles and the rows below belong to the tab that is
+          chosen, so they are one panel that the chosen tab names. The flex settings are the
+          card's own (the metrics keep their height, the rows give up theirs), so wrapping them
+          costs the panel nothing. */}
+      <div
+        role="tabpanel"
+        id={PANEL_TAB_PANEL}
+        aria-labelledby={panelTabId(tab)}
+        className="flex min-h-0 grow shrink basis-auto flex-col"
+      >
+        <div className={`panel-metrics ${settings.panel.layout}`}>
+          {snapshot &&
+            shown.map((metric) =>
+              settings.panel.layout === "list" ? (
+                <ListRow key={metric} metric={metric} snapshot={snapshot} t={t} units={units} />
+              ) : (
+                <Tile key={metric} metric={metric} snapshot={snapshot} t={t} units={units} />
+              ),
+            )}
+        </div>
 
-      {(tab === "top" || tab === "cpu" || tab === "memory" || tab === "disk" || tab === "network") && (
-        <div
-          className="panel-apps"
-          ref={listRef}
-          onPointerEnter={() => {
-            pointerInside.current = true;
-            setHeld((current) => current ?? latest.current.map((a) => a.key));
-          }}
-          onPointerLeave={() => {
-            pointerInside.current = false;
-            if (!menu) setHeld(null);
-          }}
-        >
-          {apps.map((app) => {
-            const label = appLabel(app, t);
-            const primaryFigure =
-              tab === "disk"
-                ? formatRateShort(app.readBytesPerSecond + app.writeBytesPerSecond, units, "storage")
-                : tab === "network"
-                  ? String(app.connections)
-                  : formatBytes(app.memoryBytes, units);
-            const secondaryFigure =
-              tab === "disk" || tab === "network"
-                ? ""
-                : formatPercent(cpuDisplay(app.cpuPercent, units), units.locale);
-            return (
-              <Hint key={app.key} className="max-w-[320px] whitespace-pre-line break-all" label={appHint(app, t)}>
-                <div
-                  className={`panel-app clickable ${pins.includes(app.key) ? "pinned" : ""}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => void ipc.showWindow(`app:${app.key}`)}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    setMenu(menuTarget(app, label, event.currentTarget, event));
-                  }}
-                  onKeyDown={(event) => {
-                    if (isMenuKey(event)) {
+        {(tab === "top" || tab === "cpu" || tab === "memory" || tab === "disk" || tab === "network") && (
+          <div
+            className="panel-apps"
+            ref={listRef}
+            onPointerEnter={() => {
+              pointerInside.current = true;
+              setHeld((current) => current ?? latest.current.map((a) => a.key));
+            }}
+            onPointerLeave={() => {
+              pointerInside.current = false;
+              if (!menu) setHeld(null);
+            }}
+          >
+            {apps.map((app) => {
+              const label = appLabel(app, t);
+              const primaryFigure =
+                tab === "disk"
+                  ? formatRateShort(app.readBytesPerSecond + app.writeBytesPerSecond, units, "storage")
+                  : tab === "network"
+                    ? String(app.connections)
+                    : formatBytes(app.memoryBytes, units);
+              const secondaryFigure =
+                tab === "disk" || tab === "network"
+                  ? ""
+                  : formatPercent(cpuDisplay(app.cpuPercent, units), units.locale);
+              return (
+                <Hint key={app.key} className="max-w-[320px] whitespace-pre-line break-all" label={appHint(app, t)}>
+                  <div
+                    className={`panel-app clickable ${pins.includes(app.key) ? "pinned" : ""}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => void ipc.showWindow(`app:${app.key}`)}
+                    onContextMenu={(event) => {
                       event.preventDefault();
-                      setMenu(menuTarget(app, label, event.currentTarget));
-                    } else if (event.key === "Enter") {
-                      void ipc.showWindow(`app:${app.key}`);
-                    }
-                  }}
-                >
-                  <AppIcon
-                    name={label}
-                    seed={app.key}
-                    exePath={app.exePath || undefined}
-                    pid={app.mainPid}
-                    hwnd={app.windows.find((window) => window.visible)?.hwnd}
-                  />
-                  <span className="panel-app-name">{label}</span>
-                  <span className="panel-app-mem num">{primaryFigure}</span>
-                  <span className="panel-app-cpu num">{secondaryFigure}</span>
-                  {canQuit(app) ? (
-                    <Hint label={t("action.quitApp")}>
-                      <button
-                        className="row-quit"
-                        tabIndex={-1}
-                        aria-label={t("action.quitApp")}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          requestQuit(app);
-                        }}
-                      >
-                        ×
-                      </button>
-                    </Hint>
-                  ) : (
-                    // Holds the column so the figures stay aligned with the rows that have a ×.
-                    <span aria-hidden />
-                  )}
-                </div>
-              </Hint>
-            );
-          })}
-          {apps.length === 0 && <p className="empty faint">{connected ? "" : t("state.noData")}</p>}
-          {tab !== "top" && (
-            <button
-              type="button"
-              className="panel-open-tab"
-              onClick={() => void ipc.showWindow(tab)}
-            >
+                      setMenu(menuTarget(app, label, event.currentTarget, event));
+                    }}
+                    onKeyDown={(event) => {
+                      if (isMenuKey(event)) {
+                        event.preventDefault();
+                        setMenu(menuTarget(app, label, event.currentTarget));
+                      } else if (event.key === "Enter" || event.key === " ") {
+                        // Space opens the app as well as Enter: a row that says it is a button
+                        // has to behave like one, and Space is the key a button answers to.
+                        event.preventDefault();
+                        void ipc.showWindow(`app:${app.key}`);
+                      }
+                    }}
+                  >
+                    <AppIcon
+                      name={label}
+                      seed={app.key}
+                      exePath={app.exePath || undefined}
+                      pid={app.mainPid}
+                      hwnd={app.windows.find((window) => window.visible)?.hwnd}
+                    />
+                    <span className="panel-app-name">{label}</span>
+                    <span className="panel-app-mem num">{primaryFigure}</span>
+                    <span className="panel-app-cpu num">{secondaryFigure}</span>
+                    {canQuit(app) ? (
+                      <Hint label={t("action.quitApp")}>
+                        <button
+                          className="row-quit"
+                          tabIndex={-1}
+                          aria-label={t("action.quitApp")}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            requestQuit(app);
+                          }}
+                        >
+                          ×
+                        </button>
+                      </Hint>
+                    ) : (
+                      // Holds the column so the figures stay aligned with the rows that have a ×.
+                      <span aria-hidden />
+                    )}
+                  </div>
+                </Hint>
+              );
+            })}
+            {apps.length === 0 && <p className="empty faint">{connected ? "" : t("state.noData")}</p>}
+            {tab !== "top" && (
+              <button
+                type="button"
+                className="panel-open-tab"
+                onClick={() => void ipc.showWindow(tab)}
+              >
+                {t("panel.openTab", { name: t(`metric.${tab}`) })}
+              </button>
+            )}
+          </div>
+        )}
+        {tab === "gpu" && (
+          <div className="panel-apps">
+            {topGpuApps.map((row) => (
+              <div
+                key={row.key}
+                className={`panel-app ${row.app ? "clickable" : ""}`}
+                role={row.app ? "button" : undefined}
+                tabIndex={row.app ? 0 : undefined}
+                onClick={() => row.app && void ipc.showWindow(`app:${row.app.key}`)}
+                onKeyDown={(event) => {
+                  if (row.app && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    void ipc.showWindow(`app:${row.app.key}`);
+                  }
+                }}
+              >
+                <AppIcon name={row.name} seed={row.key} exePath={row.exePath || undefined} />
+                <span className="panel-app-name">{row.name}</span>
+                <span className="panel-app-mem num" />
+                <span className="panel-app-cpu num">{formatPercent(row.percent, units.locale, 1)}</span>
+                <span aria-hidden />
+              </div>
+            ))}
+            {topGpuApps.length === 0 && <p className="empty faint">{t("state.noData")}</p>}
+            <button type="button" className="panel-open-tab" onClick={() => void ipc.showWindow("gpu")}>
+              {t("panel.openTab", { name: t("metric.gpu") })}
+            </button>
+          </div>
+        )}
+        {(tab === "battery" || tab === "temperature") && (
+          <div className="panel-apps">
+            <button type="button" className="panel-open-tab" onClick={() => void ipc.showWindow("battery")}>
               {t("panel.openTab", { name: t(`metric.${tab}`) })}
             </button>
-          )}
-        </div>
-      )}
-      {tab === "gpu" && (
-        <div className="panel-apps">
-          {topGpuApps.map((row) => (
-            <div
-              key={row.key}
-              className={`panel-app ${row.app ? "clickable" : ""}`}
-              role={row.app ? "button" : undefined}
-              tabIndex={row.app ? 0 : undefined}
-              onClick={() => row.app && void ipc.showWindow(`app:${row.app.key}`)}
-              onKeyDown={(event) => {
-                if (row.app && (event.key === "Enter" || event.key === " ")) {
-                  event.preventDefault();
-                  void ipc.showWindow(`app:${row.app.key}`);
-                }
-              }}
-            >
-              <AppIcon name={row.name} seed={row.key} exePath={row.exePath || undefined} />
-              <span className="panel-app-name">{row.name}</span>
-              <span className="panel-app-mem num" />
-              <span className="panel-app-cpu num">{formatPercent(row.percent, units.locale, 1)}</span>
-              <span aria-hidden />
-            </div>
-          ))}
-          {topGpuApps.length === 0 && <p className="empty faint">{t("state.noData")}</p>}
-          <button type="button" className="panel-open-tab" onClick={() => void ipc.showWindow("gpu")}>
-            {t("panel.openTab", { name: t("metric.gpu") })}
-          </button>
-        </div>
-      )}
-      {(tab === "battery" || tab === "temperature") && (
-        <div className="panel-apps">
-          <button type="button" className="panel-open-tab" onClick={() => void ipc.showWindow("battery")}>
-            {t("panel.openTab", { name: t(`metric.${tab}`) })}
-          </button>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
       {menu && (
         <AppMenu
           target={menu}
@@ -375,11 +399,13 @@ export function PanelApp() {
         />
       )}
 
-      <nav className="panel-tabs" role="tablist">
+      <nav className="panel-tabs" role="tablist" aria-label={tabsLabel}>
         {nav.map((id) => (
           <button
             key={id}
             role="tab"
+            id={panelTabId(id)}
+            aria-controls={PANEL_TAB_PANEL}
             aria-selected={tab === id}
             className={tab === id ? "on" : ""}
             onClick={() => setTab(id)}

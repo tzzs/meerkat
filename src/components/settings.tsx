@@ -1,10 +1,10 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ipc } from "../lib/ipc";
 import { useStore, fallbackSettings } from "../lib/store";
 import { formatBytes, formatRate, formatTemp } from "../lib/format";
 import { ShareCardButton } from "./share-card";
 import { nudge, parseNumberInput, type NumberProblem, type NumberRule } from "../lib/number-input";
-import { effectiveSections, moveWithin, sectionLabelKey, withTabSections } from "../lib/sections";
+import { effectiveSections, moveWithin, sectionLabelKey, withTabMoved, withTabSections } from "../lib/sections";
 import { alertFieldSpec, coresForPercent, toShown, toStored, type AlertField } from "../lib/thresholds";
 import {
   isMetricKind,
@@ -12,12 +12,17 @@ import {
   powerTabMode,
   type AppRule,
   type MetricKind,
+  type PowerTabMode,
   type SectionConfig,
   type Settings,
+  type TabConfig,
   type TrayReadout,
   type TrayStyle,
 } from "../lib/types";
 import { Button } from "./ui/button";
+import { Alert } from "./ui/alert";
+import { NumberField } from "./ui/number-field";
+import { Switch } from "./ui/switch";
 import {
   Dialog,
   DialogActions,
@@ -30,7 +35,8 @@ import {
 import { ToggleChip, ToggleGroup } from "./ui/toggle-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { isMonitor, monitorTabs } from "../lib/navigation";
-import { TAB_LABEL } from "../i18n";
+import { isToolPage } from "./tools";
+import { TAB_LABEL, type Translate } from "../i18n";
 import type { Key } from "../i18n/en";
 
 type Page = "general" | "layout" | "about";
@@ -56,6 +62,22 @@ const TRAY_MARKS: Record<MetricKind, string> = {
   temperature: "T",
 };
 
+/**
+ * The name a page has in the list of pages the window can open on.
+ *
+ * The pages of the Tools section are named after the Tools section, because they are not pages
+ * of the monitoring strip: the strip does not have them, and a list that calls them tabs
+ * offers something the window cannot open.
+ */
+export function openOnLabel(tabId: string, powerMode: PowerTabMode, t: Translate): string {
+  if (isToolPage(tabId)) return `${t("tab.tools")} · ${t(TAB_LABEL[tabId] ?? "tab.overview")}`;
+  return t(
+    tabId === "battery" && powerMode === "thermal"
+      ? "temperature.title"
+      : TAB_LABEL[tabId] ?? "tab.overview",
+  );
+}
+
 export function SettingsPages({ page, setPage }: { page: Page; setPage: (p: Page | null) => void }) {
   const { settings, save, t, settingsError, clearSettingsError } = useStore();
   const [confirmReset, setConfirmReset] = useState(false);
@@ -76,7 +98,7 @@ export function SettingsPages({ page, setPage }: { page: Page; setPage: (p: Page
       <div className="settings-body">
         {/* A refused save has already been rolled back; this says why the control moved. */}
         {settingsError && (
-          <div className="settings-error" role="alert">
+          <Alert className="settings-error">
             <span className="dot" />
             <span className="settings-error-text">
               {t("settings.saveFailed")}
@@ -85,7 +107,7 @@ export function SettingsPages({ page, setPage }: { page: Page; setPage: (p: Page
             <button onClick={clearSettingsError} aria-label={t("action.dismiss")}>
               ×
             </button>
-          </div>
+          </Alert>
         )}
         {page === "general" && <General settings={settings} save={save} />}
         {page === "layout" && <Layout settings={settings} save={save} />}
@@ -194,7 +216,7 @@ function select<T extends string>(
 }
 
 function toggle(value: boolean, onChange: (v: boolean) => void) {
-  return <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />;
+  return <Switch checked={value} onCheckedChange={onChange} />;
 }
 
 /** "5" for a quarter of twenty cores, "0.6" for three per cent of them. */
@@ -219,13 +241,7 @@ function General({ settings, save }: { settings: Settings; save: (s: Settings) =
     // first of them, so the tab list stops repeating overview.
     ...settings.window.tabs
       .filter((x) => (x.visible || !isMonitor(x.id)) && x.id !== "tools" && x.id !== "overview" && !(x.id === "battery" && powerMode === "hidden"))
-      .map(
-        (x) =>
-          [
-            x.id,
-            t(x.id === "battery" && powerMode === "thermal" ? "temperature.title" : TAB_LABEL[x.id] ?? "tab.overview"),
-          ] as [string, string],
-      ),
+      .map((x) => [x.id, openOnLabel(x.id, powerMode, t)] as [string, string]),
   ];
   const openWindowValue = openWindowOptions.some(([value]) => value === settings.openWindowOn)
     ? settings.openWindowOn
@@ -359,7 +375,6 @@ function NumberBox({
   const { t } = useStore();
   const [text, setText] = useState(String(value));
   const [problem, setProblem] = useState<NumberProblem | null>(null);
-  const errorId = useId();
   // The saved value moved (a rollback, a unit change, the backend clamped it): follow it.
   useEffect(() => {
     setText(String(value));
@@ -387,41 +402,33 @@ function NumberBox({
         });
 
   return (
-    <span className="number-box">
-      <input
-        value={text}
-        inputMode={rule.integer ? "numeric" : "decimal"}
-        aria-invalid={problem !== null}
-        aria-describedby={error ? errorId : undefined}
-        onChange={(event) => {
-          setText(event.target.value);
+    <NumberField
+      value={text}
+      inputMode={rule.integer ? "numeric" : "decimal"}
+      error={error ?? undefined}
+      suffix={suffix}
+      onChange={(event) => {
+        setText(event.target.value);
+        setProblem(null);
+      }}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit();
+        } else if (event.key === "Escape" && edited) {
+          // Handled here: it would otherwise also close the whole Settings page.
+          event.preventDefault();
+          event.stopPropagation();
+          setText(String(value));
           setProblem(null);
-        }}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            commit();
-          } else if (event.key === "Escape" && edited) {
-            // Handled here: it would otherwise also close the whole Settings page.
-            event.preventDefault();
-            event.stopPropagation();
-            setText(String(value));
-            setProblem(null);
-          } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-            event.preventDefault();
-            setText(nudge(text, event.key === "ArrowUp" ? 1 : -1, rule));
-            setProblem(null);
-          }
-        }}
-      />
-      <span className="faint">{suffix}</span>
-      {error && (
-        <span id={errorId} className="field-error" role="alert">
-          {error}
-        </span>
-      )}
-    </span>
+        } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          event.preventDefault();
+          setText(nudge(text, event.key === "ArrowUp" ? 1 : -1, rule));
+          setProblem(null);
+        }
+      }}
+    />
   );
 }
 
@@ -464,9 +471,57 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
     saveTiles(moveWithin(tiles, id, delta, (tile) => isMetricKind(tile.id)));
 
   const saveTabs = (tabs: Settings["window"]["tabs"]) => save({ ...settings, window: { ...settings.window, tabs } });
-  const monitors = settings.window.tabs.filter(x => isMonitor(x.id));
-  const tools = settings.window.tabs.filter(x => !isMonitor(x.id) && x.id !== "tools");
-  const moveTab = (id: string, delta: -1 | 1) => saveTabs(moveWithin(settings.window.tabs, id, delta, x => isMonitor(x.id)));
+  // The window's bar is the monitoring tabs. The pages of the Tools page keep their place in
+  // the settings, because that is where their sections are saved, but they are not tabs of the
+  // bar: the user is not offered a tab to hide or to move that the bar does not have.
+  const monitors = settings.window.tabs.filter((x) => isMonitor(x.id));
+  const toolPages = settings.window.tabs.filter((x) => !isMonitor(x.id) && x.id !== "tools");
+  const moveTab = (id: string, delta: -1 | 1) => save(withTabMoved(settings, id, delta));
+
+  /** One tab's sections: the cards it draws, and the button that opens the list. */
+  const sectionList = (tab: TabConfig, sections: SectionConfig[]) => (
+    <div className="section-list">
+      {sections.map((section, i) => {
+        const key = sectionLabelKey(tab.id, section.id);
+        const sectionName = key ? t(key) : section.id;
+        const setSections = (next: SectionConfig[]) => save(withTabSections(settings, tab.id, next));
+        return (
+          <div className="tray-row" key={section.id}>
+            <input
+              type="checkbox"
+              checked={section.visible}
+              aria-label={sectionName}
+              onChange={(e) =>
+                setSections(
+                  sections.map((s) => (s.id === section.id ? { ...s, visible: e.target.checked } : s)),
+                )
+              }
+            />
+            <span className="tray-name">{sectionName}</span>
+            <span className="spacer" />
+            <button
+              disabled={i === 0}
+              onClick={() => setSections(moveWithin(sections, section.id, -1))}
+              aria-label={`${t("settings.moveUp")}: ${sectionName}`}
+            >
+              ↑
+            </button>
+            <button
+              disabled={i === sections.length - 1}
+              onClick={() => setSections(moveWithin(sections, section.id, 1))}
+              aria-label={`${t("settings.moveDown")}: ${sectionName}`}
+            >
+              ↓
+            </button>
+          </div>
+        );
+      })}
+      {/* Back to "all of them, as designed", which is how the file stores it. */}
+      <button className="reset-tab" disabled={tab.sections.length === 0} onClick={() => save(withTabSections(settings, tab.id, []))}>
+        {t("settings.resetTab")}
+      </button>
+    </div>
+  );
 
   return (
     <div className="settings-group">
@@ -595,7 +650,7 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
       </ToggleGroup>
 
       <h4 className="section-title">{t("settings.windowTabs")}</h4>
-      {[...monitors, ...tools].map((tab, index) => {
+      {[...monitors, ...toolPages].map((tab, index) => {
         // The power tab is not a choice on hardware that has nothing to put in it.
         const mode = powerTabMode(snapshot);
         const offHardware = tab.id === "battery" && mode === "hidden";
@@ -603,7 +658,6 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
         const name = t(label);
         const sections = effectiveSections(tab, tab.id);
         const open = openTab === tab.id;
-        const setSections = (next: SectionConfig[]) => save(withTabSections(settings, tab.id, next));
         return (
           <div className="tab-config" key={tab.id}>
             {index === monitors.length && <h4 className="section-title">{t("settings.toolSections")}</h4>}
@@ -648,48 +702,7 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
                 </>
               )}
             </div>
-            {open && (
-              <div className="section-list">
-                {sections.map((section, i) => {
-                  const key = sectionLabelKey(tab.id, section.id);
-                  const sectionName = key ? t(key) : section.id;
-                  return (
-                    <div className="tray-row" key={section.id}>
-                      <input
-                        type="checkbox"
-                        checked={section.visible}
-                        aria-label={sectionName}
-                        onChange={(e) =>
-                          setSections(
-                            sections.map((s) => (s.id === section.id ? { ...s, visible: e.target.checked } : s)),
-                          )
-                        }
-                      />
-                      <span className="tray-name">{sectionName}</span>
-                      <span className="spacer" />
-                      <button
-                        disabled={i === 0}
-                        onClick={() => setSections(moveWithin(sections, section.id, -1))}
-                        aria-label={`${t("settings.moveUp")}: ${sectionName}`}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        disabled={i === sections.length - 1}
-                        onClick={() => setSections(moveWithin(sections, section.id, 1))}
-                        aria-label={`${t("settings.moveDown")}: ${sectionName}`}
-                      >
-                        ↓
-                      </button>
-                    </div>
-                  );
-                })}
-                {/* Back to "all of them, as designed", which is how the file stores it. */}
-                <button className="reset-tab" disabled={tab.sections.length === 0} onClick={() => setSections([])}>
-                  {t("settings.resetTab")}
-                </button>
-              </div>
-            )}
+            {open && sectionList(tab, sections)}
           </div>
         );
       })}

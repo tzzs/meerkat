@@ -20,8 +20,8 @@ import { HistoryTab } from "./components/history";
 import { PerfTab } from "./components/perf";
 import { ScreenTime } from "./components/ScreenTime";
 import { Sidebar } from "./components/Sidebar";
-import { ArrowLeft, LayoutDashboard } from "lucide-react";
-import { StartupManager, ToolsTab } from "./components/tools";
+import { LayoutDashboard } from "lucide-react";
+import { StartupManager, ToolPage, ToolsTab } from "./components/tools";
 
 /** The hue each tab wears in the bar's dot and, when it is on screen, its fill. */
 const TAB_TONE: Record<string, string> = {
@@ -47,16 +47,22 @@ function resolveSearchTab(currentTab: string, visibleIds: readonly string[], onO
   return (first ?? "memory") as TabId;
 }
 
-/** `?tab=` lets a probe open the window on a given tab; it outranks the setting. */
-function tabFromUrl(): string | null {
-  const requested = new URLSearchParams(window.location.search).get("tab");
+/**
+ * `?tab=` lets a probe open the window on a given page; it outranks the setting.
+ *
+ * The id may name a monitoring tab or a page of the Tools section: those pages used to be
+ * tabs of the window's own bar, and a link written back then still opens the page it names.
+ * An id this build does not have opens nothing, and the window opens on the overview.
+ */
+export function fromUrl(search: string = window.location.search): string | null {
+  const requested = new URLSearchParams(search).get("tab");
   return isTabId(requested) || requested === "screen" ? requested : null;
 }
 
 export default function App() {
   const { snapshot, settings, settingsLoaded, t, units, connected, pendingQuit, openDetail, requestQuit, pushToast } =
     useStore();
-  const [tab, setTab] = useState<string>(() => tabFromUrl() || "overview");
+  const [tab, setTab] = useState<string>(() => fromUrl() || "overview");
   // Read during the first render, before the effect below can record the tab the window
   // merely started on as if it had been the user's choice.
   const [launchLastTab] = useState(() => readLastTab());
@@ -140,7 +146,7 @@ export default function App() {
   useEffect(() => {
     if (openingApplied.current || !settingsLoaded) return;
     openingApplied.current = true;
-    if (tabFromUrl()) return;
+    if (fromUrl()) return;
     setTab(openingTab(settings.openWindowOn, launchLastTab, settings.window.tabs, powerMode === "hidden"));
   }, [settingsLoaded, settings.openWindowOn, settings.window.tabs, launchLastTab, powerMode]);
 
@@ -403,12 +409,25 @@ export default function App() {
               <ToolsTab onOpenTool={setTab} />
             ) : toolsDetail ? (
               <>
-                <Button variant="chip" className="tool-return" onClick={backToTools}>
-                  <ArrowLeft size={15} aria-hidden="true" />{t("nav.back")}
-                </Button>
-                {tab === "sound" && <SoundTab />}
-                {tab === "bluetooth" && <BluetoothTab />}
-                {tab === "perf" && <PerfTab />}
+                {tab === "sound" && (
+                  <ToolPage title={t("tools.sound.name")} subtitle={t("tools.sound.description")} onBack={backToTools}>
+                    <SoundTab />
+                  </ToolPage>
+                )}
+                {tab === "bluetooth" && (
+                  <ToolPage
+                    title={t("tools.bluetooth.name")}
+                    subtitle={t("tools.bluetooth.description")}
+                    onBack={backToTools}
+                  >
+                    <BluetoothTab />
+                  </ToolPage>
+                )}
+                {tab === "perf" && (
+                  <ToolPage title={t("tools.perf.name")} subtitle={t("tools.perf.description")} onBack={backToTools}>
+                    <PerfTab />
+                  </ToolPage>
+                )}
               </>
             ) : (
               <>

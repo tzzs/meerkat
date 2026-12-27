@@ -48,7 +48,8 @@ import { AppMenu, isMenuKey, menuTarget, type AppMenuTarget } from "./AppMenu";
 import { IconFace } from "./icon-face";
 import { iconTierFor, iconView, type AppIconReply, type IconTier } from "../lib/icons";
 import type { UnitPrefs } from "../lib/format";
-import type { Translate } from "../i18n";
+import { useI18n, type Translate } from "../i18n";
+import type { Key } from "../i18n/en";
 import type { AppInfo, Availability } from "../lib/types";
 import { UNREADABLE_GROUP } from "../lib/types";
 
@@ -155,7 +156,21 @@ interface ChartProps {
   color: string;
   variant?: "area" | "line" | "bars";
   height?: number;
+  /**
+   * What the chart shows, said to a screen reader instead of the drawing. The call sites name
+   * the metric they draw; without a name every chart in the window is announced the same way,
+   * which is no name at all.
+   */
   label?: string;
+}
+
+/**
+ * The name a chart is read out under. The call sites name the metric they draw; a chart that
+ * was not named falls back to the dictionary's word for it.
+ */
+function chartName(t: Translate, label: string | undefined, key: Key): string {
+  if (label) return label;
+  return t(key);
 }
 
 /**
@@ -209,24 +224,32 @@ function curvedLine(points: readonly [number, number][], height: number): string
 }
 
 export const Chart = memo(function Chart({ values, ceiling, color, variant = "area", height = 56, label }: ChartProps) {
+  const { t } = useI18n();
   const gradId = useId();
   const width = 240;
   const held = useHeldCeiling(values.length > 0 ? Math.max(...values) : 0);
   const top = ceiling ?? held;
-  const ariaLabel = label ?? (variant === "line" ? "Sparkline" : "Chart");
+  const name = chartName(t, label, variant === "line" ? "chart.sparkline" : "chart.generic");
   // No samples yet draws an empty chart, not a line along zero that nobody measured.
   if (values.length === 0) {
     return variant === "bars" ? (
-      <div className="bars" style={{ height }} />
+      <div className="bars" style={{ height }} role="img" aria-label={name} />
     ) : (
-      <svg className="chart" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={ariaLabel} />
+      <svg
+        className="chart"
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={name}
+        style={{ height }}
+      />
     );
   }
   const normalized = values.map((v) => Math.min(1, Math.max(0, v / top)));
 
   if (variant === "bars") {
     return (
-      <div className="bars" style={{ height }}>
+      <div className="bars" style={{ height }} role="img" aria-label={name}>
         {normalized.slice(-56).map((ratio, i) => (
           <span
             key={i}
@@ -243,9 +266,19 @@ export const Chart = memo(function Chart({ values, ceiling, color, variant = "ar
   const line = curvedLine(points, height);
   const area = `${line} L${width},${height} L0,${height} Z`;
   return (
-    <svg className="chart" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={ariaLabel}>
+    // The height goes into the style as well as the viewBox: the stylesheet's own height won
+    // over the viewBox, so a chart asked for eighty pixels was drawn fifty-six tall and every
+    // caller's height was quietly ignored.
+    <svg
+      className="chart"
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={name}
+      style={{ height }}
+    >
       <defs>
-        {/* Vitals' area is a gradient out of the tint rather than a flat wash: it fades to
+        {/* The area is a gradient out of the tint rather than a flat wash: it fades to
             nothing at the floor, so the chart stays legible over any surface. */}
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity={0.32} />
@@ -286,13 +319,22 @@ export const HistoryPlot = memo(function HistoryPlot({
   color,
   height,
   label,
+  name,
 }: {
   built: BuiltSeries;
   ceiling: number;
   color: string;
   height: number;
+  /** The series' visible name, when the card that holds the plot names it. */
   label?: string;
+  /**
+   * The dictionary key the plot is read out under. It is separate from `label` because the
+   * name a card shows is not the name the chart needs: a card that draws one series shows
+   * no caption at all, so without this every history plot was announced as "History chart".
+   */
+  name?: Key;
 }) {
+  const { t } = useI18n();
   const width = 240;
   const paths = useMemo(() => seriesPaths(built, width, height, ceiling), [built, height, ceiling]);
   return (
@@ -301,7 +343,7 @@ export const HistoryPlot = memo(function HistoryPlot({
       viewBox={`0 0 ${width} ${height}`}
       preserveAspectRatio="none"
       role="img"
-      aria-label={label}
+      aria-label={name ? t(name) : chartName(t, label, "chart.history")}
       style={{ height }}
     >
       {paths.envelope && <path d={paths.envelope} fill={color} opacity={0.1} />}
@@ -447,10 +489,21 @@ export function Tween({
   );
 }
 
-export const Meter = memo(function Meter({ ratio, color }: { ratio: number; color: string }) {
+/**
+ * A share of something, drawn as a bar. It is a progress bar to a screen reader — a filled
+ * track says nothing on its own — and it says how much of the whole it is filled to.
+ */
+export const Meter = memo(function Meter({ ratio, color, label }: { ratio: number; color: string; label?: string }) {
   const clamped = Math.min(1, Math.max(0, Number.isFinite(ratio) ? ratio : 0));
   return (
-    <div className="meter">
+    <div
+      className="meter"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(clamped * 100)}
+    >
       <div className="meter-fill" style={{ transform: `scaleX(${clamped})`, background: color }} />
     </div>
   );
@@ -625,6 +678,9 @@ function sameRow(a: RowProps, b: RowProps): boolean {
  * pointer does (ContextMenu key or Shift+F10); the × stays a pointer shortcut out of the tab
  * order, since the menu's Quit… covers it.
  *
+ * The row is a button to a screen reader — it opens the app's details when it is pressed —
+ * so it says so, and says which row of the list it is.
+ *
  * Every sample hands each row a new `app` object, so the row is compared by what it draws: its
  * signature, its formatted figure and meter, and its place. A row whose figures did not move is
  * not rendered again; its handlers are the table's stable ones, so nothing else changes. The
@@ -655,6 +711,10 @@ const AppRow = memo(function AppRow({
         data-index={index}
         ref={measure}
         tabIndex={0}
+        role="button"
+        // Where the row sits in the list, so that "row 4 of 60" can be said: the list is
+        // virtualised, so a screen reader is told its place in the whole, not in the window.
+        aria-posinset={index + 1}
         className={`row clickable ${pinned ? "pinned" : ""}`}
         style={{ position: "absolute", top: 0, left: 0, right: 0, transform: `translateY(${offset}px)` }}
         onClick={() => !unreadable && onOpen(app.key)}
@@ -1018,14 +1078,16 @@ export function QuitDialog() {
               ? t("action.confirmForceQuitBody", { count: app.processCount })
               : t("action.confirmQuitBody", { count: app.processCount })}
           </DialogDescription>
-          <DialogDescription className="mt-1.5 truncate text-[11.5px] text-ink-3">
+          {/* The window titles are a detail, not the dialog's description: a dialog can only
+              have one, and the description is the one a screen reader reads out. */}
+          <p className="mt-1.5 truncate text-[11.5px] text-ink-3">
             {visibleWindowTitles(app).slice(0, 3).join(" · ")}
-          </DialogDescription>
+          </p>
         </DialogHeader>
         <DialogActions>
           {/* The safe action takes focus first, so Enter on an open dialog cancels it. */}
           <DialogClose>
-            <Button variant="chip" data-autofocus>
+            <Button variant="chip" autoFocus>
               {t("action.cancel")}
             </Button>
           </DialogClose>

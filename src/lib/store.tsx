@@ -1,6 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { makeT, resolveLang, type Translate } from "../i18n";
-import type { Lang } from "../i18n";
+import { I18nContext, makeT, resolveLang, type Lang, type Translate } from "../i18n";
 import { setCores, type UnitPrefs } from "./format";
 import { ipc, listenEvent, listenMetrics } from "./ipc";
 import type { ToastTone } from "./quit";
@@ -48,6 +47,10 @@ export const fallbackSettings: Settings = {
       { id: "network", visible: true, sections: [] },
       { id: "gpu", visible: true, sections: [] },
       { id: "battery", visible: true, sections: [] },
+      // Sound, Bluetooth and Performance are pages of the Tools page now, not tabs of the
+      // window's bar, but they keep their place here: this list is where a page's sections are
+      // saved (see visibleSections), and a page with nowhere to keep them would draw all of
+      // them, always.
       { id: "sound", visible: true, sections: [] },
       { id: "bluetooth", visible: true, sections: [] },
       { id: "perf", visible: true, sections: [] },
@@ -87,7 +90,7 @@ interface StoreValue {
   lang: Lang;
   t: Translate;
   connected: boolean;
-  /** Vitals asks before anything is closed; so does Meerkat. */
+  /** Meerkat asks before anything is closed, so a stray click cannot end a program. */
   pendingQuit: QuitRequest | null;
   /** `preferForce` opens the dialog with force quit as the highlighted action. */
   requestQuit: (app: AppInfo, preferForce?: boolean) => void;
@@ -224,6 +227,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const lang = resolveLang(settings.language === "auto" ? "auto" : settings.language === "zhHans" ? "zh-Hans" : "en");
   const t = useMemo(() => makeT(lang), [lang]);
 
+  // The language, on its own context. A component that only needs a word — a chart's name, a
+  // group's label — reads it here instead of through the store, whose value changes with every
+  // snapshot: subscribing to that would redraw such a component once a second for nothing.
+  const i18n = useMemo(() => ({ lang, t }), [lang, t]);
+
   // The pages ship as lang="en" so the first paint has a language; this follows the setting,
   // which is what screen readers and CJK font selection read.
   useEffect(() => {
@@ -331,7 +339,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+  return (
+    <I18nContext.Provider value={i18n}>
+      <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
+    </I18nContext.Provider>
+  );
 }
 
 export function useStore(): StoreValue {

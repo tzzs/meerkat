@@ -7,16 +7,16 @@ import { cn } from "@/lib/utils";
  * states it was used in.
  */
 const badgeVariants = cva(
-  "inline-flex items-center gap-[5px] rounded-full px-[7px] py-0.5 text-[10.5px] font-semibold leading-4",
+  "inline-flex items-center gap-[5px] rounded-full px-[7px] py-0.5 text-[length:var(--text-badge)] font-semibold leading-4",
   {
     variants: {
       variant: {
-        default: "bg-surface-3 text-ink-2",
-        accent: "bg-accent-tint text-accent",
-        faint: "bg-surface-3 text-ink-3",
-        danger: "bg-danger-tint text-destructive",
-        warn: "bg-warn-tint text-[var(--m-warn)]",
-        note: "border border-dashed border-current bg-transparent text-ink-2",
+        default: "bg-surface-3 text-[color:var(--badge-muted)]",
+        accent: "bg-accent-tint text-[color:var(--badge-accent)]",
+        faint: "bg-surface-2 text-[color:var(--badge-muted)]",
+        danger: "bg-danger-tint text-[color:var(--badge-danger)]",
+        warn: "bg-warn-tint text-[color:var(--badge-warn)]",
+        note: "border border-dashed border-current bg-transparent text-[color:var(--badge-muted)]",
       },
     },
     defaultVariants: { variant: "default" },

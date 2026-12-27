@@ -36,7 +36,7 @@ export function DialogContent({
         aria-label={label}
         className={cn(
           "fixed left-1/2 top-1/2 z-50 w-[min(420px,88vw)] -translate-x-1/2 -translate-y-1/2",
-          "rounded-md border border-input bg-card p-[22px] text-card-foreground shadow-[var(--shadow)]",
+          "rounded-md border border-input bg-card p-[22px] text-card-foreground shadow-popover",
           "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-bottom-1 data-[state=closed]:zoom-out-95",
           "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-1 data-[state=open]:zoom-in-95",
           className,
@@ -62,7 +62,7 @@ export function DialogTitle({ children }: { children: ReactNode }) {
 
 export function DialogDescription({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <DialogPrimitive.Description className={cn("m-0 text-[12.5px] leading-normal", className)}>
+    <DialogPrimitive.Description className={cn("m-0 text-[length:var(--text-control)] leading-normal", className)}>
       {children}
     </DialogPrimitive.Description>
   );

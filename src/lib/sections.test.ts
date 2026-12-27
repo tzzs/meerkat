@@ -6,9 +6,17 @@ import {
   moveWithin,
   sectionLabelKey,
   visibleSections,
+  withTabMoved,
   withTabSections,
 } from "./sections";
+import { isMonitor } from "./navigation";
 import type { SectionConfig, Settings } from "./types";
+
+/**
+ * The pages of the Tools section: the tabs the monitoring strip does not have, and the Tools
+ * section itself, which is a section of the window rather than a page of the Tools section.
+ */
+const isToolPage = (id: string) => !isMonitor(id) && id !== "tools";
 
 /** Only the part of the settings these functions read; the store module needs a browser. */
 const TABS = ["overview", "cpu", "memory", "disk", "network", "gpu", "battery", "sound"];
@@ -127,6 +135,71 @@ describe("withTabSections", () => {
     expect(next.window.tabs.find((t) => t.id === "disk")?.sections).toEqual([{ id: "history", visible: false }]);
     expect(next.window.tabs.find((t) => t.id === "cpu")?.sections).toEqual([]);
     expect(fallbackSettings.window.tabs.find((t) => t.id === "disk")?.sections).toEqual([]);
+  });
+});
+
+describe("withTabMoved", () => {
+  /**
+   * The list a settings file holds: the monitoring tabs the strip shows, and the pages of the
+   * Tools section. The strip is the monitoring tabs; the pages keep their slots, because that
+   * is where their sections are saved.
+   */
+  const stored = (
+    order: string[],
+  ): Pick<Settings, "window"> => ({
+    window: {
+      tabs: order.map((id) => ({ id, visible: true, sections: [] as SectionConfig[] })),
+    },
+  });
+
+  it("swaps a monitoring tab with the monitoring tab next to it", () => {
+    const next = withTabMoved(stored(["overview", "cpu", "memory"]), "cpu", 1);
+    expect(next.window.tabs.map((t) => t.id)).toEqual(["overview", "memory", "cpu"]);
+  });
+
+  it("leaves the pages of the Tools section where they are", () => {
+    // The pages sit between two monitoring tabs; a tab moves among the monitoring tabs only,
+    // so the page keeps the slot it holds and the strip's order changes by exactly one step.
+    const next = withTabMoved(stored(["overview", "sound", "cpu", "tools"]), "cpu", -1);
+    expect(next.window.tabs.map((t) => t.id)).toEqual(["cpu", "sound", "overview", "tools"]);
+    // The page is still in the slot it was in.
+    expect(next.window.tabs.findIndex((t) => t.id === "sound")).toBe(1);
+    // And the strip reads its order with the pages taken out.
+    expect(next.window.tabs.filter((tab) => isMonitor(tab.id)).map((tab) => tab.id)).toEqual([
+      "cpu",
+      "overview",
+    ]);
+  });
+
+  it("does not move a page of the Tools section, which the strip does not have", () => {
+    const next = withTabMoved(stored(["overview", "sound", "cpu"]), "sound", -1);
+    expect(next.window.tabs.map((t) => t.id)).toEqual(["overview", "sound", "cpu"]);
+  });
+
+  it("reads the order of the strip off a file that still holds twelve tabs", () => {
+    // An older file ordered the three pages of the Tools section among the tabs; the strip
+    // reads its order with those taken out, so it is still the monitoring tabs in the saved
+    // order.
+    const older = stored(["sound", "overview", "bluetooth", "cpu", "perf", "memory", "tools"]);
+    const strip = older.window.tabs.filter((tab) => isMonitor(tab.id)).map((tab) => tab.id);
+    expect(strip).toEqual(["overview", "cpu", "memory"]);
+    const next = withTabMoved(older, "memory", -1);
+    expect(next.window.tabs.filter((tab) => isMonitor(tab.id)).map((tab) => tab.id)).toEqual([
+      "overview",
+      "memory",
+      "cpu",
+    ]);
+    expect(next.window.tabs.filter((tab) => isToolPage(tab.id)).map((tab) => tab.id)).toEqual([
+      "sound",
+      "bluetooth",
+      "perf",
+    ]);
+  });
+
+  it("does not change the settings it was given", () => {
+    const before = stored(["overview", "cpu"]);
+    withTabMoved(before, "cpu", -1);
+    expect(before.window.tabs.map((t) => t.id)).toEqual(["overview", "cpu"]);
   });
 });
 

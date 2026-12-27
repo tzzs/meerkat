@@ -35,6 +35,7 @@ import { capacityTrend, sumDays } from "../lib/totals";
 import { portMatches, portRows } from "../lib/ports";
 import { useLoaded } from "../lib/use-loaded";
 import type { Translate } from "../i18n";
+import type { Key } from "../i18n/en";
 import { AppTreemap } from "./app-treemap";
 import { Button } from "./ui/button";
 import { ToggleChip, ToggleGroup } from "./ui/toggle-group";
@@ -182,6 +183,7 @@ const HistoryChart = memo(function HistoryChart({
   units,
   t,
   label,
+  chartKey,
   height = 110,
   scale = true,
 }: {
@@ -192,6 +194,8 @@ const HistoryChart = memo(function HistoryChart({
   t: Translate;
   /** Names the series when a card holds more than one. */
   label?: string;
+  /** The dictionary key the plot is read out under, for a card that shows no caption. */
+  chartKey?: Key;
   height?: number;
   /** The time labels under the plot; a stack of charts on one axis needs them once. */
   scale?: boolean;
@@ -237,6 +241,7 @@ const HistoryChart = memo(function HistoryChart({
         color={tone}
         height={height}
         label={label}
+        name={chartKey}
       />
       {scale && (
         <div className="history-scale faint">
@@ -256,7 +261,7 @@ function HistoryCard({
 }: {
   range: number;
   onRangeChange: (seconds: number) => void;
-  series: { metric: string; tone: string; label?: string }[];
+  series: { metric: string; tone: string; label?: string; chartKey?: Key }[];
 }) {
   const { units, t } = useStore();
   const stacked = series.length > 1;
@@ -272,6 +277,7 @@ function HistoryCard({
             units={units}
             t={t}
             label={entry.label}
+            chartKey={entry.chartKey}
             height={stacked ? 72 : 110}
             scale={index === series.length - 1}
           />
@@ -397,10 +403,11 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
   const { runaways, dismiss: dismissRunaway } = useRunaways();
   if (!snapshot) return <Missing />;
 
-  const cards: { metric: MetricKind; label: string; value: string; sub: string; open: string }[] = [
+  const cards: { metric: MetricKind; label: string; value: string; sub: string; open: string; chartKey: Key }[] = [
     {
       metric: "cpu",
       label: t("metric.cpu"),
+      chartKey: "chart.cpu",
       value: `${Math.round(snapshot.cpu.totalPercent)}%`,
       sub: `${snapshot.machine.logicalCores} ${t("label.cores")}`,
       open: "cpu",
@@ -408,6 +415,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
     {
       metric: "memory",
       label: t("metric.memory"),
+      chartKey: "chart.memory",
       value: formatBytes(snapshot.memory.inUseBytes, units),
       sub: `${formatPercent(snapshot.memory.pressurePercent, units.locale)} ${t("label.pressure")}`,
       open: "memory",
@@ -415,6 +423,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
     {
       metric: "disk",
       label: t("metric.disk"),
+      chartKey: "chart.disk",
       value: formatRate(snapshot.disk.writeBytesPerSecond, units, "storage"),
       sub: `${t("label.read")} ${formatBytes(snapshot.disk.readBytesToday, units)} · ${t("label.write")} ${formatBytes(snapshot.disk.writeBytesToday, units)}`,
       open: "disk",
@@ -422,6 +431,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
     {
       metric: "network",
       label: t("metric.network"),
+      chartKey: "chart.network",
       value: formatRate(snapshot.network.downloadBytesPerSecond, units, "network"),
       sub: `${t("label.upload")} ${formatRate(snapshot.network.uploadBytesPerSecond, units, "network")}`,
       open: "network",
@@ -429,6 +439,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
     {
       metric: "gpu",
       label: t("metric.gpu"),
+      chartKey: "chart.gpu",
       value: snapshot.gpu.totalPercent === null ? "—" : `${Math.round(snapshot.gpu.totalPercent)}%`,
       sub: snapshot.gpu.adapters[0]?.name ?? "",
       open: "gpu",
@@ -436,6 +447,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
     {
       metric: "battery",
       label: t("metric.battery"),
+      chartKey: "chart.battery",
       // A battery that has not reported a charge is a dash, not a confident 0%.
       value:
         snapshot.battery.hasBattery && snapshot.battery.chargePercent !== null
@@ -451,6 +463,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
     {
       metric: "temperature",
       label: t("temperature.peak"),
+      chartKey: "chart.temperature",
       value: snapshot.temperature.hottest !== null ? formatTemp(snapshot.temperature.hottest, units) : "—",
       sub:
         snapshot.temperature.hottest === null
@@ -483,6 +496,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
               color={TONE[card.metric]}
               variant="line"
               height={30}
+              label={t(card.chartKey)}
             />
           </button>
         ))}
@@ -506,7 +520,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
             </Card>
           ),
           topApps: (
-            <Card title={t("overview.topApps")}>
+            <Card title={t("section.overview.topApps")}>
               <AppTable
                 mode="overview"
                 apps={apps}
@@ -520,7 +534,7 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
             </Card>
           ),
           worthALook: (
-            <Card title={t("overview.worthALook")} right={<Pill>{insights.length}</Pill>}>
+            <Card title={t("section.overview.worthALook")} right={<Pill>{insights.length}</Pill>}>
               {/* The list is a log of things that are still true, not a feed of events, and that
                   distinction is the whole reason it confused the user who wrote this comment. */}
               <p className="hint faint">
@@ -587,7 +601,7 @@ export function CpuTab({ search }: { search?: string }) {
             <Tween className="huge num" value={snapshot.cpu.totalPercent} format={(n) => formatPercent(n, units.locale)} />
             <span className="faint">{t("label.loadQueue")}: {snapshot.cpu.processorQueueLength ?? "—"}</span>
           </div>
-          <Chart values={snapshot.cpu.history} ceiling={100} color={TONE.cpu} height={80} />
+          <Chart values={snapshot.cpu.history} ceiling={100} color={TONE.cpu} height={80} label={t("chart.cpu")} />
         </Card>
         <Card title={t("label.userTime")} tone={TONE.cpu}>
           <div className="split-bar">
@@ -635,7 +649,7 @@ export function CpuTab({ search }: { search?: string }) {
             </Card>
           ),
           history: (
-            <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "cpu", tone: TONE.cpu }]} />
+            <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "cpu", tone: TONE.cpu, chartKey: "chart.cpu" }]} />
           ),
           apps: (
             <Card title={t("section.cpu.apps")}>
@@ -680,7 +694,7 @@ export function MemoryTab({ search }: { search?: string }) {
           <div className="hero-figure">
             <Tween className="huge num" style={{ fontSize: 30 }} value={m.pressurePercent} format={(n) => formatPercent(n, units.locale)} />
           </div>
-          <Chart values={m.history} ceiling={100} color={TONE.memory} height={72} />
+          <Chart values={m.history} ceiling={100} color={TONE.memory} height={72} label={t("chart.memory")} />
           <div className="legend">
             <span>
               {t("label.committed")} {formatPercent((m.committedBytes / Math.max(1, m.commitLimitBytes)) * 100, units.locale)}
@@ -709,7 +723,7 @@ export function MemoryTab({ search }: { search?: string }) {
             </Card>
           ),
           history: (
-            <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "memory", tone: TONE.memory }]} />
+            <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "memory", tone: TONE.memory, chartKey: "chart.memory" }]} />
           ),
           apps: (
             <Card title={t("section.memory.apps")}>
@@ -787,7 +801,15 @@ function TotalsCard({ kind }: { kind: "network" | "disk" }) {
           );
         })}
       </div>
-      {bars.length > 1 && <Chart values={bars} color={TONE[kind]} variant="bars" height={48} />}
+      {bars.length > 1 && (
+        <Chart
+          values={bars}
+          color={TONE[kind]}
+          variant="bars"
+          height={48}
+          label={t(network ? "chart.networkTotals" : "chart.diskTotals")}
+        />
+      )}
       {!network && <TopWritersToday />}
       <p className="hint faint">{t("totals.whileRunning")}</p>
     </Card>
@@ -857,7 +879,7 @@ export function DiskTab({ search }: { search?: string }) {
                 ease={false}
                 format={(n) => formatRate(n, units, "storage")}
               />
-              <Chart values={d.historyRead} color={TONE.disk} height={54} />
+              <Chart values={d.historyRead} color={TONE.disk} height={54} label={t("chart.diskRead")} />
             </div>
             <div>
               <span className="rate-label">{t("label.write")}</span>
@@ -867,7 +889,7 @@ export function DiskTab({ search }: { search?: string }) {
                 ease={false}
                 format={(n) => formatRate(n, units, "storage")}
               />
-              <Chart values={d.historyWrite} color={TONE.disk} variant="bars" height={54} />
+              <Chart values={d.historyWrite} color={TONE.disk} variant="bars" height={54} label={t("chart.diskWrite")} />
             </div>
           </div>
         </Card>
@@ -898,8 +920,8 @@ export function DiskTab({ search }: { search?: string }) {
               range={range}
               onRangeChange={setRange}
               series={[
-                { metric: "diskRead", tone: TONE.disk, label: t("label.read") },
-                { metric: "diskWrite", tone: TONE.disk, label: t("label.write") },
+                { metric: "diskRead", tone: TONE.disk, label: t("label.read"), chartKey: "chart.diskRead" },
+                { metric: "diskWrite", tone: TONE.disk, label: t("label.write"), chartKey: "chart.diskWrite" },
               ]}
             />
           ),
@@ -940,7 +962,7 @@ export function NetworkTab({ search }: { search?: string }) {
                 ease={false}
                 format={(v) => formatRate(v, units, "network")}
               />
-              <Chart values={n.historyDownload} color={TONE.network} height={54} />
+              <Chart values={n.historyDownload} color={TONE.network} height={54} label={t("chart.netDownload")} />
             </div>
             <div>
               <span className="rate-label">{t("label.upload")}</span>
@@ -950,7 +972,7 @@ export function NetworkTab({ search }: { search?: string }) {
                 ease={false}
                 format={(v) => formatRate(v, units, "network")}
               />
-              <Chart values={n.historyUpload} color={TONE.network} variant="bars" height={54} />
+              <Chart values={n.historyUpload} color={TONE.network} variant="bars" height={54} label={t("chart.netUpload")} />
             </div>
           </div>
         </Card>
@@ -1002,8 +1024,8 @@ export function NetworkTab({ search }: { search?: string }) {
               range={range}
               onRangeChange={setRange}
               series={[
-                { metric: "download", tone: TONE.network, label: t("label.download") },
-                { metric: "upload", tone: TONE.network, label: t("label.upload") },
+                { metric: "download", tone: TONE.network, label: t("label.download"), chartKey: "chart.netDownload" },
+                { metric: "upload", tone: TONE.network, label: t("label.upload"), chartKey: "chart.netUpload" },
               ]}
             />
           ),
@@ -1036,17 +1058,23 @@ function PortsCard() {
     row.scope === "network" ? t("network.scopeAll") : row.scope === "local" ? t("network.scopeLocal") : row.address;
   return (
     <Card
-      title={t("network.ports")}
+      title={t("section.network.ports")}
       right={
         <div className="flex items-center gap-2">
           <input
             className="find"
+            aria-label={t("network.portsFilter")}
             placeholder={t("network.portsFilter")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             spellCheck={false}
           />
-          <ToggleGroup type="single" value={mine ? "mine" : "all"} onValueChange={(next) => next && setMine(next === "mine")}>
+          <ToggleGroup
+            type="single"
+            aria-label={t("network.portsScope")}
+            value={mine ? "mine" : "all"}
+            onValueChange={(next) => next && setMine(next === "mine")}
+          >
             <ToggleChip value="mine">{t("network.portsMine")}</ToggleChip>
             <ToggleChip value="all">{t("history.allEvents")}</ToggleChip>
           </ToggleGroup>
@@ -1137,7 +1165,7 @@ export function GpuTab({ search }: { search?: string }) {
               </span>
             )}
           </div>
-          <Chart values={g.history} ceiling={100} color={TONE.gpu} height={80} />
+          <Chart values={g.history} ceiling={100} color={TONE.gpu} height={80} label={t("chart.gpu")} />
           <AvailabilityNote state={g.availability} t={t} />
         </Card>
 
@@ -1160,7 +1188,7 @@ export function GpuTab({ search }: { search?: string }) {
         parts={{
           adapters: <GpuAdapterTable adapters={g.adapters} />,
           apps: <GpuAppsCard rows={rows} search={search} />,
-          history: <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "gpu", tone: TONE.gpu }]} />,
+          history: <HistoryCard range={range} onRangeChange={setRange} series={[{ metric: "gpu", tone: TONE.gpu, chartKey: "chart.gpu" }]} />,
         }}
       />
     </div>
@@ -1510,8 +1538,8 @@ export function BatteryTab() {
               onRangeChange={setRange}
               series={
                 b.hasBattery
-                  ? [{ metric: "battery", tone: TONE.battery }]
-                  : [{ metric: "temp", tone: TONE.temperature, label: t("temperature.trend") }]
+                  ? [{ metric: "battery", tone: TONE.battery, chartKey: "chart.batteryTrend" }]
+                  : [{ metric: "temp", tone: TONE.temperature, chartKey: "chart.temperature", label: t("temperature.trend") }]
               }
             />
           ),
@@ -1843,7 +1871,7 @@ function RunawayCard({
 }) {
   const { snapshot, t, units, openDetail } = useStore();
   return (
-    <Card title={t("overview.runaway")} right={runaways.length > 0 ? <Pill tone="danger">{runaways.length}</Pill> : undefined}>
+    <Card title={t("section.overview.runaway")} right={runaways.length > 0 ? <Pill tone="danger">{runaways.length}</Pill> : undefined}>
       <p className="hint faint">{t("overview.runawayHelp")}</p>
       {runaways.length === 0 ? (
         <p className="empty">{t("overview.runawayEmpty")}</p>
@@ -2020,7 +2048,7 @@ function HourlyApps() {
 
   return (
     <Card
-      title={t("overview.byHour")}
+      title={t("section.overview.byHour")}
       right={
         <ToggleGroup
           type="single"

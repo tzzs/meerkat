@@ -4,6 +4,8 @@
  * that file is the authority — change both together.
  */
 
+import type { WindowSectionId } from "./sections";
+
 export type MetricKind = "cpu" | "memory" | "disk" | "network" | "gpu" | "battery" | "temperature";
 
 export type Availability = "ok" | "partial" | "unavailable";
@@ -433,10 +435,27 @@ export interface TrayReadout {
   enabled: boolean;
 }
 
-export interface SectionConfig {
-  id: string;
+/**
+ * One item of a list the user can reorder: a section of a tab, or a tile of the panel.
+ *
+ * The id is a plain string on the wire — a settings file can name anything, and a file written
+ * by another version may name something this build has never heard of — and it is checked
+ * against the list it belongs to before the app uses it. That is what the two specialisations
+ * below are for: a tab's section is one of the ids the window can draw (`WindowSectionId`),
+ * and a panel tile is a metric (`MetricKind`). The two lists share six of their names, so
+ * mixing them would let a tile carry a section's id, and a tile with no series behind it
+ * takes the whole panel down.
+ */
+export interface SectionConfig<TId extends string = string> {
+  id: TId;
   visible: boolean;
 }
+
+/** A tab's section, once its id has been checked against the authority in sections.ts. */
+export type WindowSectionConfig = SectionConfig<WindowSectionId>;
+
+/** A panel tile: a metric, not a section. */
+export type PanelTileConfig = SectionConfig<MetricKind>;
 
 export interface TabConfig {
   id: string;

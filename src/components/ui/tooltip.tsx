@@ -21,7 +21,7 @@ export function TooltipContent({
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Content
         className={cn(
-          "z-50 overflow-hidden rounded-sm border border-input bg-popover px-2 py-1 text-[11.5px] text-popover-foreground shadow-card",
+          "z-50 overflow-hidden rounded-sm border border-input bg-popover px-2 py-1 text-[length:var(--text-chip)] text-popover-foreground shadow-popover",
           "data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95",
           className,
         )}

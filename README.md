@@ -185,6 +185,8 @@ No. Meerkat works offline. The installer needs a connection only when WebView2 i
 
 ## Development
 
+See the [Windows architecture and permissions](docs/architecture.md) and the [design system](docs/design/README.md) for theme tokens, component patterns, layout and visual review.
+
 ### Prerequisites
 
 - Windows 10 or Windows 11, 64-bit.

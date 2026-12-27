@@ -53,7 +53,10 @@ export function writeLastTab(tab: string, to: Writer | null = storage()): void {
   }
 }
 
-/** Ctrl+1 to Ctrl+8 follow the visible monitoring tabs. */
+/**
+ * Ctrl+1 to Ctrl+8 follow the visible monitoring tabs. The sidebar's own entries are reached
+ * with Alt+1 to Alt+4, so the two number ranges never collide.
+ */
 export const SHORTCUT_TABS = MONITORS.length;
 
 /**

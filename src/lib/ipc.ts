@@ -45,18 +45,49 @@ async function fixture<T>(name: string): Promise<T | null> {
  * What a command answered, or why it did not. `call` below folds a failure into null, which is
  * right for a reading that simply is not there yet and wrong for a write: a settings save or a
  * volume change that was refused has to be able to say so.
+ *
+ * `disconnected` tells the two kinds of no apart. The Rust side answers a command it will not
+ * perform with a string it threw, so a rejection that is not a string came from the transport
+ * and means there is no backend to ask, rather than that this one command was refused.
  */
-export type IpcResult<T> = { ok: true; value: T | null } | { ok: false; error: string };
+export type IpcResult<T> =
+  | { ok: true; value: T | null }
+  | { ok: false; error: string; disconnected: boolean };
+
+/**
+ * The answer a read has to give: a value, a refusal, or a backend that is not there.
+ *
+ * A read that failed and a read that found nothing are different answers — the first is a
+ * problem to report, the second is a fact about the machine — and `call` folds them into one,
+ * so a page that read one showed "no data" for a backend that had actually said no.
+ */
+export type IpcOutcome<T> =
+  | { status: "value"; value: T | null }
+  | { status: "error"; error: string }
+  | { status: "disconnected" };
 
 async function attempt<T>(command: string, args?: Record<string, unknown>): Promise<IpcResult<T>> {
   if (!inTauri) return { ok: true, value: await fixtureFor<T>(command, args) };
-  const { invoke } = await import("@tauri-apps/api/core");
   try {
+    // The import is inside the try: a bridge that cannot even be loaded is a backend that is
+    // not there, and it has to be reported as one instead of thrown at the caller.
+    const { invoke } = await import("@tauri-apps/api/core");
     return { ok: true, value: (await invoke<T>(command, args)) as T };
   } catch (error) {
     console.error(`${command} failed`, error);
-    return { ok: false, error: typeof error === "string" ? error : String(error) };
+    const refused = typeof error === "string";
+    return { ok: false, error: refused ? error : String(error), disconnected: !refused };
   }
+}
+
+/**
+ * The read that keeps its failures. `call` throws them away, and a page cannot report one it
+ * was never told about.
+ */
+async function outcome<T>(command: string, args?: Record<string, unknown>): Promise<IpcOutcome<T>> {
+  const result = await attempt<T>(command, args);
+  if (result.ok) return { status: "value", value: result.value };
+  return result.disconnected ? { status: "disconnected" } : { status: "error", error: result.error };
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T | null> {
@@ -133,6 +164,9 @@ export const ipc = {
   appsAt: async (atMs: number) => (await call<AppUsage[]>("apps_at", { atMs })) ?? [],
   appSeries: async (key: string, rangeSeconds: number) =>
     (await call<AppPoint[]>("app_series", { key, rangeSeconds })) ?? [],
+  /** The app's own line through history, or why it could not be read. */
+  appSeriesOutcome: (key: string, rangeSeconds: number) =>
+    outcome<AppPoint[]>("app_series", { key, rangeSeconds }),
   systemEvents: async (rangeSeconds: number) => (await call<SystemEvent[]>("system_events", { rangeSeconds })) ?? [],
   rules: async () => (await call<AppRule[]>("rules_list")) ?? [],
   /** Stores an app's rule and applies it at once; null when it worked, else the reason. */
@@ -147,6 +181,8 @@ export const ipc = {
   },
   /** The processes behind one app row, one each, heaviest first. */
   appProcesses: async (key: string) => (await call<ProcessRow[]>("app_processes", { key })) ?? [],
+  /** The processes behind one app row, or why they could not be read. */
+  appProcessesOutcome: (key: string) => outcome<ProcessRow[]>("app_processes", { key }),
   /** Brings one of an app's windows to the front; null when it worked, else the reason. */
   focusWindow: async (hwnd: number): Promise<string | null> => {
     const result = await attempt<null>("focus_window", { hwnd });
@@ -192,8 +228,16 @@ export const ipc = {
   perfStop: () => attempt<PerfReport>("perf_stop"),
   perfStatus: async () => (await call<PerfStatus>("perf_status")) ?? emptyPerfStatus(),
   perfSessions: async () => (await call<PerfSessionSummary[]>("perf_sessions")) ?? [],
+  /** The saved sessions, or why they could not be read. */
+  perfSessionsOutcome: () => outcome<PerfSessionSummary[]>("perf_sessions"),
   perfReport: (id: string) => call<PerfSession>("perf_report", { id }),
-  perfDelete: (id: string) => call("perf_delete", { id }),
+  /** One session's full report, or why it could not be read. */
+  perfReportOutcome: (id: string) => outcome<PerfSession>("perf_report", { id }),
+  /** Removes one saved session; null when it worked, else the reason it did not. */
+  perfDelete: async (id: string): Promise<string | null> => {
+    const result = await attempt<null>("perf_delete", { id });
+    return result.ok ? null : result.error;
+  },
   startupList: () => attempt<StartupSnapshot>("startup_list"),
   startupSetEnabled: (id: string, enabled: boolean, revision: string) =>
     startupWrite("startup_set_enabled", { id, enabled, revision }),

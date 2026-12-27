@@ -26,9 +26,20 @@ import type { Translate } from "../i18n";
 import type { UnitPrefs } from "../lib/format";
 import { Button } from "./ui/button";
 import { AppIcon, Card, Chart, Pill, Sections, Stat } from "./ui";
+import {
+  Dialog,
+  DialogActions,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
+import { EmptyState } from "./ui/empty-state";
 import { Sheet, SheetClose, SheetContent } from "./ui/sheet";
 import { ToggleChip, ToggleGroup } from "./ui/toggle-group";
 import { Hint } from "./ui/tooltip";
+import { toLoaded, type Loaded } from "../lib/use-loaded";
 
 const VERDICT_TONE: Record<PerfVerdict, string> = {
   healthy: "accent",
@@ -233,13 +244,14 @@ function MetricReportCard({
 function ResultSheet({
   summary,
   report,
-  loading,
+  read,
   onClose,
   onDelete,
 }: {
   summary: PerfSessionSummary | null;
   report: PerfSession | null;
-  loading: boolean;
+  /** How the report read went, so a refused read is not shown as a session with no findings. */
+  read: Loaded<PerfSession>;
   onClose: () => void;
   onDelete: (id: string) => void;
 }) {
@@ -280,7 +292,13 @@ function ResultSheet({
         </header>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-          {full && session ? (
+          {read.status === "loading" ? (
+            <EmptyState kind="loading" title={t("state.loading")} />
+          ) : read.status === "failed" ? (
+            <EmptyState kind="error" title={t("state.failed", { reason: read.error })} />
+          ) : read.status === "disconnected" ? (
+            <EmptyState kind="error" title={t("state.disconnected")} />
+          ) : full && session ? (
             <>
               <section className="space-y-2">
                 <Pill tone={VERDICT_TONE[full.verdict]}>{t(perfVerdictKey(full.verdict))}</Pill>
@@ -324,7 +342,7 @@ function ResultSheet({
               </div>
             </>
           ) : (
-            <p className="empty faint">{loading ? "…" : t("state.noData")}</p>
+            <EmptyState kind="empty" title={t("state.noData")} />
           )}
         </div>
 
@@ -346,9 +364,23 @@ export function PerfTab() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<PerfStatus>(EMPTY_STATUS);
   const [sessions, setSessions] = useState<PerfSessionSummary[]>([]);
+  // The session table is read on three occasions — when the tab opens, when a session is
+  // saved, and after a delete — rather than on a timer, so it keeps its own state instead of a
+  // polling hook's, and each read can act on what came back.
+  const [sessionsRead, setSessionsRead] = useState<Loaded<PerfSessionSummary[]>>({
+    status: "loading",
+    value: null,
+    error: null,
+  });
+  // The session a delete is waiting to be confirmed for. Deleting one is the only action here
+  // that cannot be undone, so it asks first.
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [report, setReport] = useState<PerfSession | null>(null);
-  const [loadingReport, setLoadingReport] = useState(false);
+  const [reportRead, setReportRead] = useState<Loaded<PerfSession>>({
+    status: "loading",
+    value: null,
+    error: null,
+  });
   const [liveSamples, setLiveSamples] = useState<PerfSample[]>([]);
   const [now, setNow] = useState(() => Date.now());
   const [error, setError] = useState<string | null>(null);
@@ -384,11 +416,10 @@ export function PerfTab() {
 
   const loadReport = useCallback((id: string) => {
     const seq = ++reportSeq.current;
-    setLoadingReport(true);
-    void ipc.perfReport(id).then((next) => {
+    setReportRead({ status: "loading", value: null, error: null });
+    void ipc.perfReportOutcome(id).then((answer) => {
       if (seq !== reportSeq.current) return;
-      setLoadingReport(false);
-      setReport(next);
+      setReportRead(toLoaded(answer));
     });
   }, []);
 
@@ -402,24 +433,48 @@ export function PerfTab() {
 
   const closeResult = useCallback(() => setOpenId(null), []);
 
-  const removeSession = useCallback((id: string) => {
-    void ipc.perfDelete(id).then(async () => {
-      setSessions(await ipc.perfSessions());
-      setOpenId((current) => (current === id ? null : current));
-      setReport((current) => (current?.id === id ? null : current));
-    });
+  /**
+   * Reads the saved sessions and says how the read went, so the table can tell an empty answer
+   * from a refused one.
+   */
+  const loadSessions = useCallback(async (): Promise<PerfSessionSummary[]> => {
+    const read = toLoaded(await ipc.perfSessionsOutcome());
+    setSessionsRead(read);
+    const saved = read.status === "ready" ? (read.value ?? []) : [];
+    setSessions(saved);
+    return saved;
   }, []);
+
+  const removeSession = useCallback(
+    (id: string) => {
+      void ipc.perfDelete(id).then(async (reason) => {
+        if (reason) {
+          // A delete is the one thing here that cannot be undone, so a refusal has to be said
+          // out loud: the row is still there, and the reader is told why it is still there.
+          pushToast({ tone: "danger", text: t("perf.delete.failed", { reason }) });
+          return;
+        }
+        setPendingDeleteId(null);
+        await loadSessions();
+        setOpenId((current) => (current === id ? null : current));
+        setReportRead((current) =>
+          current.value?.id === id ? { status: "loading", value: null, error: null } : current,
+        );
+      });
+    },
+    [loadSessions, pushToast, t],
+  );
 
   useEffect(() => {
     let alive = true;
     void ipc.perfStatus().then((next) => {
       if (alive) noteStatus(next);
     });
-    void ipc.perfSessions().then((next) => alive && setSessions(next));
+    void loadSessions();
     return () => {
       alive = false;
     };
-  }, [noteStatus]);
+  }, [noteStatus, loadSessions]);
 
   // A stop is reported once, by the backend, whether it came from this tab or the shortcut:
   // that event is what refreshes the table, opens the newest result and offers the notice.
@@ -430,8 +485,7 @@ export function PerfTab() {
         const previous = wasActive.current;
         wasActive.current = next.active;
         if (next.active || previous !== true) return;
-        void ipc.perfSessions().then((saved) => {
-          setSessions(saved);
+        void loadSessions().then((saved) => {
           const newest = saved[0];
           if (!newest) return;
           openResult(newest.id);
@@ -443,7 +497,7 @@ export function PerfTab() {
         });
       }),
     );
-  }, [openResult, pushToast, t]);
+  }, [openResult, pushToast, t, loadSessions]);
 
   useEffect(() => {
     if (!status.active) return;
@@ -510,6 +564,11 @@ export function PerfTab() {
   const state = status.active ? "live" : sessions.length > 0 ? "saved" : "idle";
   const canStart = mode === "foreground" || appKey !== null;
   const openSummary = openId ? (sessions.find((session) => session.id === openId) ?? null) : null;
+  const report = reportRead.status === "ready" ? reportRead.value : null;
+  // The session a delete is waiting on, so the confirmation can name what it is about.
+  const pendingDelete = pendingDeleteId
+    ? (sessions.find((session) => session.id === pendingDeleteId) ?? null)
+    : null;
 
   return (
     <div className="stack">
@@ -643,14 +702,32 @@ export function PerfTab() {
           history: (
             <Card title={t("perf.history.title")}>
               <p className="perf-table-note">{t("perf.history.saved", { count: sessions.length, max: SESSION_LIMIT })}</p>
-              {sessions.length === 0 ? (
-                <div className="perf-empty">
-                  <p className="perf-empty-title">{t("perf.history.empty")}</p>
-                  <p className="perf-empty-body">{t("perf.empty.body", { max: SESSION_LIMIT })}</p>
-                  <Button variant="chip" className="border-input" disabled={status.active || !canStart} onClick={start}>
-                    {t("perf.empty.start")}
-                  </Button>
-                </div>
+              {sessionsRead.status === "loading" ? (
+                <EmptyState kind="loading" title={t("state.loading")} />
+              ) : sessionsRead.status === "failed" ? (
+                <EmptyState
+                  kind="error"
+                  title={t("state.failed", { reason: sessionsRead.error })}
+                  action={
+                    <Button variant="chip" className="border-input" onClick={() => void loadSessions()}>
+                      {t("action.retry")}
+                    </Button>
+                  }
+                />
+              ) : sessionsRead.status === "disconnected" ? (
+                <EmptyState kind="error" title={t("state.disconnected")} />
+              ) : sessions.length === 0 ? (
+                <EmptyState
+                  kind="empty"
+                  className="perf-empty"
+                  title={t("perf.history.empty")}
+                  message={t("perf.empty.body", { max: SESSION_LIMIT })}
+                  action={
+                    <Button variant="chip" className="border-input" disabled={status.active || !canStart} onClick={start}>
+                      {t("perf.empty.start")}
+                    </Button>
+                  }
+                />
               ) : (
                 <table className="perf-table" aria-label={t("perf.history.title")}>
                   <thead>
@@ -697,7 +774,7 @@ export function PerfTab() {
                                 <Button
                                   variant="mute"
                                   aria-label={t("perf.history.delete")}
-                                  onClick={() => removeSession(session.id)}
+                                  onClick={() => setPendingDeleteId(session.id)}
                                 >
                                   <Trash2 aria-hidden className="size-3.5" />
                                 </Button>
@@ -717,10 +794,38 @@ export function PerfTab() {
       <ResultSheet
         summary={openSummary}
         report={report}
-        loading={loadingReport}
+        read={reportRead}
         onClose={closeResult}
-        onDelete={removeSession}
+        onDelete={(id) => setPendingDeleteId(id)}
       />
+      {/* The confirmation sits outside the sheet on purpose: a modal opened from inside another
+          modal has to be the later one in the document to be the one the reader sees. */}
+      <Dialog open={pendingDelete !== null} onOpenChange={(open) => !open && setPendingDeleteId(null)}>
+        <DialogContent label={t("perf.delete.title")}>
+          <DialogHeader>
+            <DialogTitle>{t("perf.delete.title")}</DialogTitle>
+            <DialogDescription>{t("perf.delete.body")}</DialogDescription>
+          </DialogHeader>
+          <DialogActions>
+            <DialogClose>
+              <Button variant="chip" data-autofocus autoFocus>
+                {t("action.cancel")}
+              </Button>
+            </DialogClose>
+            <span className="spacer" />
+            <Button
+              variant="danger"
+              disabled={pendingDelete === null}
+              onClick={() => {
+                if (!pendingDelete) return;
+                void removeSession(pendingDelete.id);
+              }}
+            >
+              {t("perf.report.delete")}
+            </Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -1,5 +1,13 @@
 import { sumSeries } from "./spark";
-import { isMetricKind, powerTabMode, seriesFor, type MetricKind, type SectionConfig, type Snapshot } from "./types";
+import {
+  isMetricKind,
+  powerTabMode,
+  seriesFor,
+  type MetricKind,
+  type PanelTileConfig,
+  type SectionConfig,
+  type Snapshot,
+} from "./types";
 
 /** The tray panel's own tabs: the busiest-apps view, and one per metric. */
 export type PanelTab = MetricKind | "top";
@@ -27,14 +35,24 @@ export function panelTabForKey(key: string, nav: readonly PanelTab[]): PanelTab 
 }
 
 /**
+ * The tiles whose id is a metric. The panel draws metrics and nothing else: a tile id that is
+ * a section's id — "sound", say — would ask for a series that does not exist, and a tile with
+ * no series behind it does not render empty, it takes the whole panel down.
+ */
+function metricTiles(tiles: readonly SectionConfig[]): PanelTileConfig[] {
+  return tiles
+    .filter((tile): tile is PanelTileConfig => isMetricKind(tile.id))
+    .map((tile) => ({ id: tile.id, visible: tile.visible }));
+}
+
+/**
  * The tiles to draw, in the saved order: shown, drawable, and the battery only on a machine
  * that has one — a desktop's battery tile was a dash under a label that promised a reading.
  */
 export function panelTiles(tiles: readonly SectionConfig[], snapshot: Snapshot): MetricKind[] {
-  return tiles
+  return metricTiles(tiles)
     .filter((tile) => tile.visible)
     .map((tile) => tile.id)
-    .filter(isMetricKind)
     .filter((metric) => metric !== "battery" || snapshot.battery.hasBattery);
 }
 

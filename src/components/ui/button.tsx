@@ -24,12 +24,12 @@ const buttonVariants = cva(
     variants: {
       variant: {
         tool: "h-[26px] w-7 rounded-sm text-sm text-ink-2 transition-colors hover:bg-surface-2 hover:text-foreground",
-        chip: "rounded-full border border-transparent px-[9px] py-1 text-[11.5px] text-ink-2 transition-[background-color,color,border-color] hover:bg-surface-2",
+        chip: "ui-chip",
         primary:
-          "self-start rounded-sm bg-primary px-3.5 py-[7px] text-[12.5px] font-semibold text-primary-foreground",
+          "self-start rounded-sm bg-primary px-3.5 py-[7px] text-[length:var(--text-control)] font-semibold text-primary-foreground",
         danger:
-          "rounded-sm border border-danger-edge px-3.5 py-[7px] text-[12.5px] font-semibold text-destructive transition-colors hover:bg-danger-tint",
-        mute: "h-6 w-6 rounded-xs text-[13px] text-ink-3 transition-colors hover:bg-surface-3 hover:text-foreground",
+          "rounded-sm border border-danger-edge px-3.5 py-[7px] text-[length:var(--text-control)] font-semibold text-destructive transition-colors hover:bg-danger-tint",
+        mute: "h-6 w-6 rounded-xs text-[length:var(--text-body)] text-ink-3 transition-colors hover:bg-surface-3 hover:text-foreground",
       },
       on: {
         true: "",

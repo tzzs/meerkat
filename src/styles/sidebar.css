@@ -110,8 +110,6 @@
 }
 .workspace .tabbar [role="tab"][data-state="inactive"]:hover { background: var(--surface-2); }
 .workspace .content { min-height: 0; }
-.workspace .tool-return { margin: 0 0 10px; background: var(--bg); color: var(--text); }
-.workspace .tool-return:hover { background: var(--surface-2); }
 .workspace .settings { grid-template-columns: 125px minmax(0, 1fr); }
 .workspace .settings-body, .workspace .settings-group { min-width: 0; }
 .workspace .tray-row { flex-wrap: wrap; }

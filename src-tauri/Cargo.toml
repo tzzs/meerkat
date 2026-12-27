@@ -1,7 +1,7 @@
 [package]
 name = "meerkat"
 version = "0.3.0" # x-release-please-version
-description = "Meerkat — an Activity Monitor alternative for Windows"
+description = "Meerkat — a system monitor for Windows"
 authors = ["TZZ"]
 license = "MIT"
 edition = "2021"

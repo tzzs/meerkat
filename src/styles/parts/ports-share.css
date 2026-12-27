@@ -1,0 +1,56 @@
+/* ---------- listening ports ---------- */
+
+.port-row {
+  display: grid;
+  grid-template-columns: 64px 104px 22px minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 6px 4px;
+  border-radius: var(--r-sm);
+}
+.port-row:hover {
+  background: var(--surface-2);
+}
+.port-row:hover .row-quit {
+  opacity: 1;
+}
+.port-row.clickable:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: -2px;
+}
+.port-number {
+  font-size: var(--text-body);
+  font-weight: var(--weight-heading);
+}
+.port-scope {
+  font-size: var(--text-caption);
+  color: var(--text-3);
+}
+/* Reachable from other machines: worth noticing, not alarming. */
+.port-scope.open {
+  color: var(--m-warn);
+}
+.port-app {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ---------- share card ---------- */
+
+/* Drawn at its real 1200x630 and scaled down here, so the PNG that goes out is the full card
+   while what is on screen is a preview of it, not a smaller drawing. */
+.share-card-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-top: var(--sp-4);
+}
+.share-card {
+  width: 100%;
+  max-width: 380px;
+  height: auto;
+  border-radius: var(--r-card);
+  box-shadow: var(--card-shadow);
+}

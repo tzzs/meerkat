@@ -1,0 +1,162 @@
+/* ---------- storage map ---------- */
+
+.storage-map-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.storage-map {
+  position: relative;
+  height: 240px;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--surface-3);
+}
+.map-box {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--surface);
+  border-radius: 3px;
+  overflow: hidden;
+  color: var(--text);
+}
+.map-box.named {
+  background: color-mix(in srgb, var(--m-disk) 58%, var(--surface-2));
+}
+.map-box.free {
+  background: transparent;
+  border: 1px dashed var(--text-3);
+  color: var(--text-3);
+}
+.map-box.unknown {
+  background: repeating-linear-gradient(45deg, var(--surface-3) 0 6px, var(--surface-2) 6px 12px);
+  color: var(--text-2);
+}
+/* Measured, but not one of the biggest folders: a plain surface, because unlike the unknown
+   region above this disk was read. */
+.map-box.rest {
+  background: color-mix(in srgb, var(--m-disk) 26%, var(--surface-2));
+  color: var(--text-2);
+}
+.map-box.clickable {
+  cursor: pointer;
+}
+.map-box.clickable:hover {
+  filter: brightness(1.06);
+}
+.map-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  z-index: 1;
+}
+/* One Bluetooth row: the protocol badge where the app icon sits, so the columns line up with
+   every other list in the window. */
+.bt-row {
+  grid-template-columns: 30px minmax(120px, 1fr) minmax(60px, 1fr) 84px 22px;
+}
+.bt-kind {
+  font-size: 9.5px;
+  font-weight: var(--weight-figure);
+  letter-spacing: 0.04em;
+  color: var(--m-bluetooth);
+  background: color-mix(in srgb, var(--m-bluetooth) 14%, transparent);
+  border-radius: var(--r-xs);
+  padding: 2px 0;
+  text-align: center;
+}
+.map-box-name {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-box-size {
+  font-size: 10px;
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.storage-map-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+/* ---------- app maps ---------- */
+
+.app-map-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.app-map-trail {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.app-map {
+  position: relative;
+  height: 260px;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--surface-3);
+}
+/* One map serves the memory and CPU tabs: the card sets --map-tone to that metric's hue. */
+.treemap-box {
+  background: color-mix(in srgb, var(--map-tone) var(--tint), var(--surface-2));
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  appearance: none;
+}
+.treemap-box:hover {
+  filter: brightness(1.06);
+}
+.treemap-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.treemap-box.other {
+  color: var(--text-2);
+  cursor: pointer;
+}
+.map-box-enter {
+  font-size: 10px;
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container (max-width: 420px) {
+  .app-table .row {
+    grid-template-columns: 24px minmax(0, 1fr) auto 22px;
+    gap: var(--sp-1);
+    padding-inline: 0;
+  }
+  .app-table .row-meter {
+    grid-column: 2 / 4;
+    grid-row: 2;
+  }
+}
+
+.app-table .find {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-table .table-tools {
+  flex-wrap: wrap;
+}
+
+/* ---------- app table ---------- */
+
+.app-table {
+  container-type: inline-size;
+}
