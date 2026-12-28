@@ -34,7 +34,7 @@
   margin: var(--sp-2) 0 0;
   font-size: var(--text-chip);
   line-height: var(--leading-relaxed);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .perf-picker {
@@ -93,7 +93,7 @@
 }
 .perf-app-meta {
   font-size: var(--text-badge);
-  color: var(--text-3);
+  color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -105,7 +105,7 @@
 .perf-picker-count {
   margin: 0;
   font-size: var(--text-caption);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .perf-session {
@@ -127,6 +127,8 @@
   height: 7px;
   border-radius: 50%;
   flex: none;
+  /* The dot repeats what the state text beside it already says, so it is decoration and
+     stays on the ink scale's last step. The live and saved states override it anyway. */
   background: var(--text-3);
 }
 .perf-state.live .perf-state-dot {
@@ -196,7 +198,7 @@
 .perf-table-note {
   margin: 0 0 var(--sp-3);
   font-size: var(--text-caption);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .perf-table {
   width: 100%;
@@ -210,7 +212,7 @@
   font-weight: var(--weight-strong);
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .perf-table td {
   padding: 8px var(--sp-2);
@@ -246,7 +248,7 @@
 .perf-cell-sub {
   display: block;
   font-size: var(--text-badge);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .perf-row-actions {
   display: flex;
@@ -276,7 +278,7 @@
   max-width: 46ch;
   font-size: var(--text-chip);
   line-height: var(--leading-relaxed);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 @media (forced-colors: active) {

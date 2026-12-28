@@ -24,7 +24,7 @@
 }
 .port-scope {
   font-size: var(--text-caption);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 /* Reachable from other machines: worth noticing, not alarming. */
 .port-scope.open {

@@ -161,7 +161,7 @@
   min-width: 0;
 }
 .settings-error button {
-  color: var(--text-3);
+  color: var(--text-2);
   padding: 0 5px;
   border-radius: var(--r-xs);
 }

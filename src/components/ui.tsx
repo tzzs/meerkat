@@ -1080,7 +1080,7 @@ export function QuitDialog() {
           </DialogDescription>
           {/* The window titles are a detail, not the dialog's description: a dialog can only
               have one, and the description is the one a screen reader reads out. */}
-          <p className="mt-1.5 truncate text-[11.5px] text-ink-3">
+          <p className="mt-1.5 truncate text-[11.5px] text-ink-2">
             {visibleWindowTitles(app).slice(0, 3).join(" · ")}
           </p>
         </DialogHeader>

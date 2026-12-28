@@ -49,7 +49,7 @@ export function EmptyState({ kind, title, message, action, className }: EmptySta
       >
         {title}
       </p>
-      {message && <p className="m-0 max-w-[46ch] text-[11.5px] leading-[1.5] text-ink-3">{message}</p>}
+      {message && <p className="m-0 max-w-[46ch] text-[11.5px] leading-[1.5] text-ink-2">{message}</p>}
       {action && <div className="mt-1 flex items-center justify-center gap-2">{action}</div>}
     </div>
   );

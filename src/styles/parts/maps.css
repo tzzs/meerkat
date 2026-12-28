@@ -30,7 +30,7 @@
 .map-box.free {
   background: transparent;
   border: 1px dashed var(--text-3);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .map-box.unknown {
   background: repeating-linear-gradient(45deg, var(--surface-3) 0 6px, var(--surface-2) 6px 12px);

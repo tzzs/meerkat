@@ -63,7 +63,7 @@
 }
 .metric-sub {
   font-size: var(--text-caption);
-  color: var(--text-3);
+  color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -121,7 +121,7 @@
   place-items: center;
   border: 1px dashed var(--line-strong);
   border-radius: var(--r-sm);
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--text-chip);
 }
 
@@ -148,7 +148,7 @@
   font-size: var(--text-caption);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--text-3);
+  color: var(--text-2);
   margin-bottom: 2px;
 }
 
@@ -184,7 +184,7 @@
 }
 .core-index {
   font-size: 9px;
-  color: var(--text-3);
+  color: var(--text-2);
   font-family: var(--font-num);
 }
 
@@ -202,7 +202,7 @@
 }
 .stat-label {
   font-size: var(--text-caption);
-  color: var(--text-3);
+  color: var(--text-2);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -212,7 +212,7 @@
 }
 .stat-sub {
   font-size: var(--text-caption);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .meter {

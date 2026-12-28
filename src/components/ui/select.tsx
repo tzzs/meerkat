@@ -31,7 +31,7 @@ export function SelectTrigger({
       {children}
       {/* 12px rather than the 16px the registry ships: this is upstream's icon set at the size
           the rest of the dense controls are drawn at. */}
-      <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-ink-3" />
+      <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-ink-2" />
     </SelectPrimitive.Trigger>
   );
 }

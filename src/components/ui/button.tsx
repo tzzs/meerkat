@@ -29,7 +29,7 @@ const buttonVariants = cva(
           "self-start rounded-sm bg-primary px-3.5 py-[7px] text-[length:var(--text-control)] font-semibold text-primary-foreground",
         danger:
           "rounded-sm border border-danger-edge px-3.5 py-[7px] text-[length:var(--text-control)] font-semibold text-destructive transition-colors hover:bg-danger-tint",
-        mute: "h-6 w-6 rounded-xs text-[length:var(--text-body)] text-ink-3 transition-colors hover:bg-surface-3 hover:text-foreground",
+        mute: "h-6 w-6 rounded-xs text-[length:var(--text-body)] text-ink-2 transition-colors hover:bg-surface-3 hover:text-foreground",
       },
       on: {
         true: "",

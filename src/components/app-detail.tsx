@@ -270,7 +270,7 @@ function AppControls({ app, onNotice }: { app: AppInfo; onNotice: (text: string)
           />
           <span>
             {t("control.efficiency")}
-            <span className="block text-[11px] text-ink-3">{t("control.efficiencyHelp")}</span>
+            <span className="block text-[11px] text-ink-2">{t("control.efficiencyHelp")}</span>
           </span>
         </label>
         <div className="flex items-center gap-2">
@@ -303,12 +303,12 @@ function AppControls({ app, onNotice }: { app: AppInfo; onNotice: (text: string)
           />
           <span>
             {t("control.mute")}
-            <span className="block text-[11px] text-ink-3">{t("control.muteHelp")}</span>
+            <span className="block text-[11px] text-ink-2">{t("control.muteHelp")}</span>
           </span>
         </label>
         {app.canQuit && (
           <div className="flex items-center gap-2">
-            <span className="flex-1 text-[11px] text-ink-3">{control.paused ? t("control.pausedHelp") : t("control.pauseHelp")}</span>
+            <span className="flex-1 text-[11px] text-ink-2">{control.paused ? t("control.pausedHelp") : t("control.pauseHelp")}</span>
             <Button variant={control.paused ? "primary" : "chip"} disabled={busy} onClick={() => void pause(!control.paused)}>
               {control.paused ? t("control.resume") : t("control.pause")}
             </Button>
@@ -384,7 +384,7 @@ export function AppDetailSheet() {
           />
           <div className="min-w-0 flex-1">
             <div className="truncate font-display text-[15px] font-[650] tracking-[-0.01em]">{label}</div>
-            <div className="truncate text-[11.5px] text-ink-3">
+            <div className="truncate text-[11.5px] text-ink-2">
               {t(`kind.${app.kind}`)}
               {running || exited ? ` · ${app.processCount} ${t("label.processes")}` : ""}
               {exited ? ` · ${t("detail.exited")}` : running ? "" : ` · ${t("history.notRunning")}`}
@@ -555,7 +555,7 @@ export function AppDetailSheet() {
                     <div key={row.pid} className="group py-1.5">
                       <div className="flex items-center gap-2 text-[12.5px]">
                         <span className="min-w-0 flex-1 truncate">
-                          {row.name} <span className="font-num text-[11px] text-ink-3">{row.pid}</span>
+                          {row.name} <span className="font-num text-[11px] text-ink-2">{row.pid}</span>
                         </span>
                         <span className="w-14 text-right font-num text-[11.5px] text-ink-2">
                           {formatPercent(cpuDisplay(row.cpuPercent, units), units.locale, row.cpuPercent >= 10 ? 0 : 1)}
@@ -580,7 +580,7 @@ export function AppDetailSheet() {
                           </Hint>
                         )}
                       </div>
-                      <div className="font-num text-[10.5px] text-ink-3">
+                      <div className="font-num text-[10.5px] text-ink-2">
                         {t("detail.privateMemory", { value: formatBytes(row.privateBytes, units) })}
                         {" · "}
                         {t("detail.threads", { count: row.threads })}
@@ -589,10 +589,10 @@ export function AppDetailSheet() {
                       </div>
                       {command ? (
                         <Hint className="max-w-[440px] break-all font-num text-[11px]" label={command}>
-                          <div className="truncate font-num text-[10.5px] text-ink-3">{command}</div>
+                          <div className="truncate font-num text-[10.5px] text-ink-2">{command}</div>
                         </Hint>
                       ) : (
-                        <div className="text-[10.5px] text-ink-3">
+                        <div className="text-[10.5px] text-ink-2">
                           {row.canQuit ? t("detail.noCommandLine") : t("detail.commandLineHidden")}
                         </div>
                       )}
@@ -606,7 +606,7 @@ export function AppDetailSheet() {
         </div>
 
         <footer className="flex min-h-[52px] items-center gap-2 border-t border-input px-5 py-2.5">
-          <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink-3" role="status">
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink-2" role="status">
             {notice ?? (app.canQuit || !running ? "" : t("list.cannotQuit"))}
           </span>
           {app.canQuit && !exited && (

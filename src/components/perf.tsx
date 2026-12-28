@@ -276,7 +276,7 @@ function ResultSheet({
         <header className="flex items-center gap-3 border-b border-input px-5 py-4">
           <div className="min-w-0 flex-1">
             <div className="truncate font-display text-[15px] font-[650] tracking-[-0.01em]">{name}</div>
-            <div className="truncate text-[11.5px] text-ink-3">
+            <div className="truncate text-[11.5px] text-ink-2">
               {t("perf.report.meta", {
                 time: formatTime(shown.summary.startedAtMs, units.locale),
                 mode: modeLabel,
@@ -303,13 +303,13 @@ function ResultSheet({
               <section className="space-y-2">
                 <Pill tone={VERDICT_TONE[full.verdict]}>{t(perfVerdictKey(full.verdict))}</Pill>
                 <p className="m-0 text-[13.5px]">{t(perfHeadlineKey(full))}</p>
-                <p className="m-0 text-[11.5px] text-ink-3">
+                <p className="m-0 text-[11.5px] text-ink-2">
                   {t("perf.report.samples", {
                     count: full.sampleCount,
                     duration: formatDuration(full.durationSeconds, units.locale),
                   })}
                 </p>
-                <p className="m-0 text-[11.5px] text-ink-3">{t("perf.report.appDetail", { cpu: appCpu, gpu: appGpu })}</p>
+                <p className="m-0 text-[11.5px] text-ink-2">{t("perf.report.appDetail", { cpu: appCpu, gpu: appGpu })}</p>
               </section>
 
               <section>
@@ -324,7 +324,7 @@ function ResultSheet({
                         <div className="min-w-0 flex-1">
                           <div className="text-[12.5px]">{t(perfIssueKey(issue))}</div>
                           {issue.value !== null && (
-                            <div className="text-[11px] text-ink-3">
+                            <div className="text-[11px] text-ink-2">
                               {t("perf.issue.value", { value: perfIssueValue(issue, units) })}
                             </div>
                           )}

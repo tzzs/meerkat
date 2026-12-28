@@ -32,7 +32,9 @@
   --secondary: var(--surface-2);
   --secondary-foreground: var(--text);
   --muted: var(--surface-2);
-  --muted-foreground: var(--text-3);
+  /* The ink scale has three steps and the last one carries decoration only, so there is no
+     third level of text left for a muted foreground to take: the secondary one is it. */
+  --muted-foreground: var(--text-2);
   --accent-soft: var(--surface-3);
   --accent-foreground: var(--text);
   --destructive: var(--m-danger);
@@ -88,6 +90,7 @@
   --color-surface-2: var(--surface-2);
   --color-surface-3: var(--surface-3);
   --color-ink-2: var(--text-2);
+  /* The ink scale's last step, for decoration only. Text takes ink-2. */
   --color-ink-3: var(--text-3);
   --color-m-cpu: var(--m-cpu);
   --color-m-memory: var(--m-memory);

@@ -73,8 +73,11 @@
   width: 2px;
   height: 9px;
   border-radius: 1px;
-  background: var(--text-3);
-  opacity: 0.6;
+  /* The tick says what the marks along the bottom edge are, so it carries meaning and is
+     judged as a non-text element: 3:1 under WCAG 1.4.11. At --text-3 and 0.6 opacity it
+     was 2.51:1 in the light theme. */
+  background: var(--text-2);
+  opacity: 0.75;
 }
 .timeline-key .tick.problem {
   background: var(--m-danger);
@@ -103,7 +106,7 @@
 }
 .timeline-scale {
   font-size: 10px;
-  fill: var(--text-3);
+  fill: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
 /* "No record" sits in the middle of a stretch Meerkat was not running for, so the empty part of
@@ -114,7 +117,7 @@
   transform: translate(-50%, -50%);
   font-size: var(--text-chip);
   letter-spacing: 0.02em;
-  color: var(--text-3);
+  color: var(--text-2);
   pointer-events: none;
   white-space: nowrap;
 }
@@ -174,7 +177,7 @@
   justify-content: space-between;
   margin-top: 2px;
   font-size: var(--text-badge);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .moment {
   margin-top: var(--sp-3);
@@ -216,15 +219,17 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--text-3);
-  opacity: 0.6;
+  /* The dot marks an event in the list, so it is a meaningful mark rather than decoration:
+     3:1 under WCAG 1.4.11. */
+  background: var(--text-2);
+  opacity: 0.75;
 }
 .event-dot.problem {
   background: var(--m-danger);
   opacity: 1;
 }
 .event-time {
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--text-caption);
 }
 .event-text {

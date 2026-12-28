@@ -52,7 +52,9 @@
   flex: 1 1 auto;
   min-width: 0;
   font-size: var(--text-caption);
-  color: var(--text-3);
+  /* The panel runs on the base token scope, where --text-3 is only 2.57:1 against the
+     raised card in the light theme. The machine name is text, so it takes --text-2. */
+  color: var(--text-2);
   margin-left: var(--sp-2);
   white-space: nowrap;
 }
@@ -70,7 +72,9 @@
   width: 24px;
   height: 22px;
   border-radius: var(--r-xs);
-  color: var(--text-3);
+  /* A glyph the user has to read and recognise, not a mark: --text-2 keeps it legible on
+     the panel's own scope, where --text-3 falls under 3:1. */
+  color: var(--text-2);
   font-size: var(--text-detail);
   margin-left: auto;
 }
@@ -167,7 +171,8 @@
 }
 .list-label {
   font-size: var(--text-caption);
-  color: var(--text-3);
+  /* The metric's name, spelled out: text, so --text-2 rather than the decorative tone. */
+  color: var(--text-2);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -286,4 +291,29 @@
 .panel-tabs [role="tab"] {
   padding: 4px 9px;
   font-size: var(--text-chip);
+}
+
+/* ---------- the panel's own text on the base token scope ----------
+ *
+ * The tray panel does not set data-meerkat="window", so it resolves the base :root tokens
+ * rather than the window's. In that scope --text-3 is 3.42:1 against the raised card in the
+ * dark theme and 2.57:1 in the light one, which is below AA for text and below 3:1 even for
+ * the non-text rule. These are the panel's own text, so they are overridden here rather
+ * than in the shared classes they borrow from: .faint and .empty are shared with the main
+ * window, where --text-3 is a legal tone, and changing them there would move the whole app.
+ */
+.panel .empty.faint {
+  color: var(--text-2);
+}
+
+/* The close button on an application row. It is revealed on hover or focus, so it is only
+   read at the moment it is used — but it is still a glyph that has to be seen. */
+.panel .row-quit {
+  color: var(--text-2);
+}
+
+/* The scrollbar thumb under the pointer, inside any of the panel's scroll areas. */
+.panel ::-webkit-scrollbar-thumb:hover {
+  background: var(--text-2);
+  background-clip: content-box;
 }

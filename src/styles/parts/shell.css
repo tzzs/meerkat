@@ -131,6 +131,8 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  /* The dot repeats what the status text beside it already says, so it is decoration and
+     stays on the ink scale's last step. */
   background: var(--text-3);
 }
 
@@ -232,6 +234,6 @@
 .empty {
   padding: var(--sp-4) 0;
   text-align: center;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--text-detail);
 }

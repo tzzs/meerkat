@@ -111,7 +111,7 @@
   font-weight: var(--weight-strong);
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--text-3);
+  color: var(--text-2);
   border-bottom: 1px solid var(--line);
   border-radius: 0;
 }

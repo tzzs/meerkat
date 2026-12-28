@@ -82,11 +82,38 @@
   --card-shadow: 0 0 0 1px var(--card-ring);
 }
 
+/* ---------- the ink scale ----------
+ *
+ * Three roles, and they are not interchangeable:
+ *
+ *   --text           the foreground. Body, labels, figures.
+ *   --text-2         the secondary foreground. Everything that is not the primary reading
+ *                    but still has to be read: sub-labels, captions, hints, empty states,
+ *                    unit notes, small figures. This is the step that carries information,
+ *                    and it is the lowest step allowed to. It must stay at or above 4.5:1
+ *                    against every background it is painted on, in every theme, in every
+ *                    scope — the main window and the tray panel do not resolve the same
+ *                    value for it.
+ *   --text-3         the ink scale's last step, and it is decoration only: chart strokes,
+ *                    dashed borders, grid lines, scrollbar thumbs, the dot on an idle tab.
+ *                    It carries no text. On the base scope it is 3.42:1 in the dark theme
+ *                    and 2.57:1 in the light one, which is why the tray panel may not use
+ *                    it for a word.
+ *   --ink-secondary  the independent foreground for chips, badges and status text. A chip
+ *                    sits on a tinted fill and keeps its own contrast there, so it does
+ *                    not borrow the ink scale's steps at all.
+ *
+ * A new step is not added for the third level of text: on the base scope in the light
+ * theme the band of colours that clears 4.5:1 between --text-2 and the background is
+ * 0.0072 wide, and its only candidate is indistinguishable from --text-2 by eye.
+ * --text-2 is the third level.
+ */
+
 :root,
 [data-theme="dark"] {
   /* The independent foreground for badges and small status text. A chip sits on a tinted
-     fill and keeps its own contrast there, so it never borrows the dimmer --text-3 tone:
-     that one is the ink scale's last step, for marks and decorative rules. */
+     fill and keeps its own contrast there, so it never borrows the ink scale's last step:
+     see the three roles below. */
   --ink-secondary: #bcbcc4;
   --badge-danger: #ffaaa4;
   --badge-accent: #91caff;
@@ -198,6 +225,13 @@
   --line-strong: color-mix(in srgb, var(--text) 24%, var(--bg));
   --text-2: color-mix(in srgb, var(--text) 78%, var(--bg));
   --text-3: color-mix(in srgb, var(--text) 68%, var(--bg));
+  /* The window's own background is not the app's, so a chip's foreground has to be mixed
+     from the window's --text and --bg rather than inherited from the base scope, where it
+     was tuned against a different canvas. At 74% this lands on #bcbdbf in the dark theme
+     and #565758 in the light one, against the base scope's #bcbcc4 and #55555b: the same
+     ink to the eye, every contrast figure unchanged, but derived from the canvas the
+     window actually paints on. */
+  --ink-secondary: color-mix(in srgb, var(--text) 74%, var(--bg));
   --selected: color-mix(in srgb, var(--accent) 11%, var(--bg));
   --selected-text: color-mix(in srgb, var(--accent) 80%, var(--text));
 }

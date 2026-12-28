@@ -69,15 +69,7 @@
   color: var(--text-2);
 }
 .faint {
-  color: var(--text-3);
-}
-
-.label {
-  font-size: var(--text-caption);
-  font-weight: var(--weight-strong);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 /* ---------- shared shell pieces ---------- */
@@ -127,7 +119,7 @@
 
 .titlebar .machine {
   font-size: var(--text-chip);
-  color: var(--text-3);
+  color: var(--text-2);
   display: flex;
   gap: var(--sp-2);
   align-items: center;
@@ -260,7 +252,7 @@
   padding: var(--sp-3) var(--sp-4);
   border: 1px dashed var(--line-strong);
   border-radius: var(--r-md);
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--text-detail);
 }
 

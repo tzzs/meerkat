@@ -99,7 +99,7 @@
   align-items: center;
   flex: 1 1 230px;
   min-width: 170px;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .startup-search svg {

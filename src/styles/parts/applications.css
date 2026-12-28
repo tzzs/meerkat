@@ -61,7 +61,7 @@
 }
 .row-sub {
   font-size: var(--text-badge);
-  color: var(--text-3);
+  color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -103,7 +103,7 @@
  */
 .row-quit {
   opacity: 0;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--text-title);
   line-height: var(--leading-figure);
   border-radius: var(--r-xs);
@@ -171,7 +171,7 @@
   min-width: 0;
 }
 .toast-close {
-  color: var(--text-3);
+  color: var(--text-2);
   padding: 0 5px;
   border-radius: var(--r-xs);
 }
