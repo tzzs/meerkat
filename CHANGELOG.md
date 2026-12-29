@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/tzzs/meerkat/compare/meerkat-v0.4.0...meerkat-v0.4.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* raise the contrast of secondary text and align the window's ink scale ([cb30956](https://github.com/tzzs/meerkat/commit/cb309562adfa49a7e91286c2657105105fb58ae9))
+
 ## [0.4.0](https://github.com/tzzs/meerkat/compare/meerkat-v0.3.0...meerkat-v0.4.0) (2026-12-27)
 
 
