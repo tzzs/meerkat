@@ -64,6 +64,7 @@ export function ShareCardButton() {
       <canvas ref={canvasRef} className="share-card" role="img" aria-label={t("settings.shareAlt")} />
       <Button
         variant="chip"
+        className="border-input"
         disabled={rows.length === 0}
         onClick={() => {
           const canvas = canvasRef.current;
@@ -143,7 +144,12 @@ function drawCard(ctx: CanvasRenderingContext2D, card: ShareCardInput) {
     label(row.label.toUpperCase(), box.x, 300);
 
     ctx.fillStyle = tone;
-    ctx.font = `700 56px "Segoe UI Variable Display", system-ui, sans-serif`;
+    let size = 56;
+    ctx.font = `700 ${size}px "Segoe UI Variable Display", system-ui, sans-serif`;
+    while (size > 38 && ctx.measureText(row.text).width > column) {
+      size -= 4;
+      ctx.font = `700 ${size}px "Segoe UI Variable Display", system-ui, sans-serif`;
+    }
     label(row.text, box.x, 380);
 
     // The tinted track and its fill: the same shape a meter has in the window.

@@ -6,6 +6,7 @@
   padding: var(--sp-5);
   max-width: 460px;
   border: 1px solid var(--line-strong);
+  border-top: 3px solid var(--m-danger);
   border-radius: var(--r-lg);
   background: var(--surface);
   color: var(--text);
@@ -51,22 +52,75 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-.titlebar .find {
-  flex: 0 1 200px;
-  min-width: 90px;
-  padding: 5px 9px;
+.titlebar-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 224px;
+  min-width: 110px;
+  height: 28px;
   border-radius: var(--r-sm);
   border: 1px solid var(--line);
   background: var(--surface);
+  transition: border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
+}
+.titlebar-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.titlebar-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--text-2);
+  pointer-events: none;
+}
+.titlebar .find {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 4px 52px 4px 27px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--text-detail);
   outline: none;
-  transition: border-color var(--t-fast), background var(--t-fast);
 }
-.titlebar .find:focus {
-  border-color: var(--accent);
-  background: var(--surface);
+.titlebar .find::placeholder {
+  color: var(--text-2);
+}
+.titlebar-kbd {
+  position: absolute;
+  right: 6px;
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-secondary);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.titlebar-search:has(.find:not(:placeholder-shown)) .titlebar-kbd {
+  display: none;
+}
+.titlebar-search:has(.find:not(:placeholder-shown)) .find {
+  padding-right: 10px;
+}
+@media (max-width: 790px) {
+  .titlebar-kbd {
+    display: none;
+  }
+  .titlebar .find {
+    padding-right: 10px;
+  }
+}
+.titlebar-arrange[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--selected-text);
 }
 
 .perf-pill {
@@ -152,7 +206,7 @@
 .stack {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-4);
 }
 
 @media (max-width: 600px) {
@@ -173,13 +227,13 @@
   flex-wrap: wrap;
 }
 
-.stack > .content-section + .content-section {
-  border-top: 1px solid var(--line);
-}
-
-/* Sections sit on the window canvas. Only grouped readings share a fill. */
+/* Every section is an elevated bounded card on the window canvas. */
 .content-section {
-  padding: var(--sp-4) var(--sp-3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--card-shadow);
+  border-radius: var(--r-lg);
+  padding: var(--sp-4) var(--sp-5);
 }
 
 .two-col {
@@ -194,8 +248,12 @@
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   align-items: stretch;
-  background: var(--surface-group);
-  border-radius: var(--r-md);
+  gap: var(--sp-3);
+}
+@media (max-width: 790px) {
+  .hero-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .hero-row > * {
   min-width: 0;

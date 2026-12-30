@@ -296,6 +296,11 @@ export const ipc = {
     (await call<AppIconReply>("app_icon", { exePath, size, pid: pid ?? null, hwnd: hwnd ?? null })) ?? {
       status: "unsupported",
     },
+  /** Looks up a cached or extractable icon by executable filename (used by Screen Time). */
+  appIconByName: async (appName: string, size: number): Promise<AppIconReply> =>
+    (await call<AppIconReply>("app_icon_by_name", { appName, size })) ?? {
+      status: "unsupported",
+    },
   /**
    * Window management for the frameless main window. No-ops outside Tauri so a plain
    * browser mirror of the UI still renders.

@@ -1,5 +1,6 @@
 export function duration(ms: number, zh: boolean) {
-  if (ms > 0 && ms < 1000) return zh ? "不到 1 秒" : "<1s";
+  if (!Number.isFinite(ms) || ms <= 0) return zh ? "0 秒" : "0s";
+  if (ms < 1000) return zh ? "不到 1 秒" : "<1s";
   const seconds = Math.floor(ms / 1000);
   const h = Math.floor(seconds / 3600);
   const m = Math.floor(seconds / 60) % 60;

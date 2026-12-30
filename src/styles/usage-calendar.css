@@ -16,12 +16,24 @@
 }
 .uc-heading { margin-bottom: 10px; }
 .uc-heading h2 { color: var(--text); }
-.uc-heading strong { font-size: 12px; font-weight: 600; color: var(--text); }
+.uc-heading strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 3px 9px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
 .uc-footer { margin-top: var(--sp-3); }
 .uc-legend { justify-content: flex-start; }
 .uc-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .uc-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
-.usage-calendar [data-level="0"] { background: var(--surface-3); color: var(--text-2); }
+.usage-calendar [data-level="0"] {
+  background: var(--surface-3);
+  color: var(--text-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
 .usage-calendar [data-level="future"] {
   border: 1px dashed color-mix(in srgb, var(--text-2) 52%, transparent);
   color: var(--text-2);
@@ -36,6 +48,13 @@
 :is(.dark, [data-theme="dark"]) .usage-calendar [data-level="3"] { background: #22a17b; color: #071f18; }
 :is(.dark, [data-theme="dark"]) .usage-calendar [data-level="4"] { background: #50d3a3; color: #0b3024; }
 :is(.dark, [data-theme="dark"]) .usage-calendar [data-level="5"] { background: #a3f4ce; color: #0d3728; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(.light) .usage-calendar [data-level="1"] { background: #163e34; color: #b8f1d8; }
+  :root:not([data-theme="light"]):not(.light) .usage-calendar [data-level="2"] { background: #16634d; color: #e5fff2; }
+  :root:not([data-theme="light"]):not(.light) .usage-calendar [data-level="3"] { background: #22a17b; color: #071f18; }
+  :root:not([data-theme="light"]):not(.light) .usage-calendar [data-level="4"] { background: #50d3a3; color: #0b3024; }
+  :root:not([data-theme="light"]):not(.light) .usage-calendar [data-level="5"] { background: #a3f4ce; color: #0d3728; }
+}
 
 .uc-month {
   display: grid;
@@ -62,9 +81,17 @@
 .uc-month .uc-cell span { font-size: 11px; }
 .screen-time .uc-cell[aria-disabled="true"] { cursor: default; }
 .uc-cell[aria-current="date"] { box-shadow: inset 0 0 0 2px var(--accent); }
-.usage-calendar .uc-cell:hover, .screen-time .usage-calendar .uc-cell:focus-visible {
+.usage-calendar .uc-cell:hover {
   z-index: 1;
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--line-strong);
+  outline-offset: 1px;
+}
+.usage-calendar .uc-cell[aria-disabled="false"]:hover {
+  outline-color: var(--text);
+}
+.screen-time .usage-calendar .uc-cell:focus-visible {
+  z-index: 2;
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 

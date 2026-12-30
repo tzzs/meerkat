@@ -87,6 +87,8 @@
   --color-danger-edge: var(--danger-edge);
   --color-overlay: var(--overlay);
   --color-surface: var(--surface);
+  --color-surface-card: var(--surface-card);
+  --color-card-border: var(--card-border);
   --color-surface-2: var(--surface-2);
   --color-surface-3: var(--surface-3);
   --color-ink-2: var(--text-2);

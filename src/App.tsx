@@ -8,7 +8,7 @@ import { TAB_LABEL } from "./i18n";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
-import { useStore } from "./lib/store";
+import { useStore, type AppSeed } from "./lib/store";
 import { powerTabMode, type PerfStatus, type TabId } from "./lib/types";
 import { BatteryTab, CpuTab, DiskTab, GpuTab, MemoryTab, NetworkTab, OverviewTab } from "./components/tabs";
 import { QuitDialog, Toaster } from "./components/ui";
@@ -19,9 +19,9 @@ import { AppDetailSheet } from "./components/app-detail";
 import { HistoryTab } from "./components/history";
 import { PerfTab } from "./components/perf";
 import { ScreenTime } from "./components/ScreenTime";
-import { Sidebar } from "./components/Sidebar";
-import { LayoutDashboard } from "lucide-react";
-import { StartupManager, ToolPage, ToolsTab } from "./components/tools";
+import { Sidebar, type SidebarMode } from "./components/Sidebar";
+import { Copy, LayoutDashboard, Minus, PanelLeft, PanelLeftClose, PanelLeftOpen, Search, Square, X } from "lucide-react";
+import { isToolPage, StartupManager, ToolPage, ToolsTab } from "./components/tools";
 
 /** The hue each tab wears in the bar's dot and, when it is on screen, its fill. */
 const TAB_TONE: Record<string, string> = {
@@ -54,15 +54,103 @@ function resolveSearchTab(currentTab: string, visibleIds: readonly string[], onO
  * tabs of the window's own bar, and a link written back then still opens the page it names.
  * An id this build does not have opens nothing, and the window opens on the overview.
  */
+const SIDEBAR_MODE_KEY = "meerkat.sidebarMode";
+const COLD_DEST_CONSUMED_KEY = "meerkat.coldDestConsumed";
+
+declare global {
+  interface Window {
+    __MEERKAT_DEST__?: string;
+  }
+}
+
+function readSidebarMode(): SidebarMode {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(SIDEBAR_MODE_KEY);
+    return raw === "compact" || raw === "hidden" ? raw : "expanded";
+  } catch {
+    return "expanded";
+  }
+}
+
+function isCompactViewport(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(max-width: 940px)").matches
+    : false;
+}
+
+function nextSidebarMode(mode: SidebarMode, narrow: boolean): SidebarMode {
+  if (narrow) return mode === "hidden" ? "expanded" : "hidden";
+  return mode === "expanded" ? "compact" : mode === "compact" ? "hidden" : "expanded";
+}
+
+function isNavigableDestination(id: string | null | undefined): id is string {
+  return isTabId(id) || id === "screen" || isToolPage(id);
+}
+
+function readRawDestination(search: string = window.location.search): { dest: string | null; fromQuery: boolean } {
+  const queryDest = new URLSearchParams(search).get("dest");
+  const injected =
+    typeof window !== "undefined" && typeof window.__MEERKAT_DEST__ === "string"
+      ? window.__MEERKAT_DEST__
+      : null;
+  if (injected) return { dest: injected, fromQuery: queryDest !== null };
+  return { dest: queryDest, fromQuery: queryDest !== null };
+}
+
+function isColdDestConsumed(): boolean {
+  try {
+    return typeof sessionStorage !== "undefined" && sessionStorage.getItem(COLD_DEST_CONSUMED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function readColdDestination(search: string = window.location.search): string | null {
+  const { dest, fromQuery } = readRawDestination(search);
+  if (!dest) return null;
+  // Tauri's initialization_script re-runs on reload after ?dest= has already been cleared.
+  if (!fromQuery && isColdDestConsumed()) return null;
+  return dest;
+}
+
+function fallbackSeedForKey(key: string): AppSeed {
+  const leaf = key.split(/[\\/]/).filter(Boolean).pop() ?? key;
+  const name = leaf.replace(/\.exe$/i, "") || key;
+  return {
+    key,
+    name,
+    exePath: /[\\/]/.test(key) ? key : "",
+    kind: "app",
+  };
+}
+
 export function fromUrl(search: string = window.location.search): string | null {
   const requested = new URLSearchParams(search).get("tab");
-  return isTabId(requested) || requested === "screen" ? requested : null;
+  return isNavigableDestination(requested) ? requested : null;
 }
 
 export default function App() {
-  const { snapshot, settings, settingsLoaded, t, units, connected, pendingQuit, openDetail, requestQuit, pushToast } =
-    useStore();
-  const [tab, setTab] = useState<string>(() => fromUrl() || "overview");
+  const {
+    snapshot,
+    settings,
+    settingsLoaded,
+    t,
+    units,
+    connected,
+    pendingQuit,
+    detailKey,
+    openDetail,
+    requestQuit,
+    pushToast,
+  } = useStore();
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(() => readSidebarMode());
+  const [narrowViewport, setNarrowViewport] = useState<boolean>(() => isCompactViewport());
+  const [coldDest] = useState<string | null>(() => readColdDestination());
+  const [tab, setTab] = useState<string>(() => {
+    const direct = fromUrl();
+    if (direct) return direct;
+    return coldDest && isNavigableDestination(coldDest) ? coldDest : "overview";
+  });
   // Read during the first render, before the effect below can record the tab the window
   // merely started on as if it had been the user's choice.
   const [launchLastTab] = useState(() => readLastTab());
@@ -71,7 +159,30 @@ export default function App() {
   const latest = useRef(snapshot);
   latest.current = snapshot;
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState<null | "general" | "layout" | "about">(null);
+  const [page, setPage] = useState<null | "general" | "layout" | "about">(() =>
+    coldDest === "settings" ? "general" : null,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 940px)");
+    const sync = () => setNarrowViewport(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  const cycleSidebarMode = () => {
+    setSidebarMode((prev) => {
+      const next = nextSidebarMode(prev, isCompactViewport());
+      try {
+        localStorage.setItem(SIDEBAR_MODE_KEY, next);
+      } catch {
+        // Ignore storage quota or restricted profiles.
+      }
+      return next;
+    });
+  };
   const lastMonitor = useRef("overview");
   const section = sectionFor(tab, page !== null);
   const toolsDetail = section === "tools" && tab !== "tools";
@@ -146,9 +257,66 @@ export default function App() {
   useEffect(() => {
     if (openingApplied.current || !settingsLoaded) return;
     openingApplied.current = true;
-    if (fromUrl()) return;
+    if (fromUrl() || coldDest) return;
     setTab(openingTab(settings.openWindowOn, launchLastTab, settings.window.tabs, powerMode === "hidden"));
-  }, [settingsLoaded, settings.openWindowOn, settings.window.tabs, launchLastTab, powerMode]);
+  }, [settingsLoaded, settings.openWindowOn, settings.window.tabs, launchLastTab, powerMode, coldDest]);
+
+  // Consume cold-launch destination once and scrub ?dest= / window.__MEERKAT_DEST__ so reload
+  // does not replay actions while preserving ?tab=.
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      if ("__MEERKAT_DEST__" in window) {
+        delete window.__MEERKAT_DEST__;
+      }
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("dest")) {
+        params.delete("dest");
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+        try {
+          window.history.replaceState(window.history.state, "", nextUrl);
+        } catch {
+          // Ignore restricted history environments.
+        }
+      }
+    }
+    if (!coldDest) return;
+    try {
+      sessionStorage.setItem(COLD_DEST_CONSUMED_KEY, "1");
+    } catch {
+      // Ignore restricted storage contexts.
+    }
+  }, [coldDest]);
+
+  // Apply cold-launch destinations (app:..., quit:...) passed when the main window is recreated
+  // on demand, waiting for a non-null snapshot before resolving quit:<key> or enriching app:<key>.
+  const coldAppOpened = useRef(false);
+  const coldAppSeeded = useRef(false);
+  const coldQuitHandled = useRef(false);
+  useEffect(() => {
+    if (!coldDest) return;
+    if (coldDest.startsWith("app:")) {
+      const key = coldDest.slice(4);
+      if (!coldAppOpened.current) {
+        coldAppOpened.current = true;
+        const found = snapshot?.apps.find((a) => a.key === key);
+        if (found) coldAppSeeded.current = true;
+        openDetail(key, found ?? fallbackSeedForKey(key));
+      } else if (!coldAppSeeded.current && snapshot && detailKey === key) {
+        const found = snapshot.apps.find((a) => a.key === key);
+        if (found) {
+          coldAppSeeded.current = true;
+          openDetail(key, found);
+        }
+      }
+    } else if (coldDest.startsWith("quit:") && !coldQuitHandled.current) {
+      if (!snapshot) return;
+      coldQuitHandled.current = true;
+      const key = coldDest.slice(5);
+      const found = snapshot.apps.find((a) => a.key === key);
+      if (found) requestQuit(found);
+    }
+  }, [coldDest, snapshot, detailKey, openDetail, requestQuit]);
 
   useEffect(() => {
     if (openingApplied.current) writeLastTab(tab === "startup" ? "tools" : tab);
@@ -162,8 +330,10 @@ export default function App() {
           if (destination === "settings") setPage("general");
           // The tray panel's app rows open that app's detail here.
           else if (destination.startsWith("app:")) {
+            const key = destination.slice(4);
+            const found = latest.current?.apps.find((a) => a.key === key);
             setPage(null);
-            openDetail(destination.slice(4));
+            openDetail(key, found ?? fallbackSeedForKey(key));
           }
           // An AI assistant asked to quit an app (mcp.rs); the user answers the usual confirmation.
           else if (destination.startsWith("quit:")) {
@@ -178,7 +348,7 @@ export default function App() {
                 if (found) requestQuit(found);
               });
             }
-          } else if (isTabId(destination) || destination === "screen") {
+          } else if (isNavigableDestination(destination)) {
             setPage(null);
             setTab(destination);
           }
@@ -212,6 +382,11 @@ export default function App() {
         const next = SECTIONS[Number(event.key) - 1];
         selectSection(next);
         requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-section="' + next + '"]')?.focus());
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        cycleSidebarMode();
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
@@ -281,6 +456,14 @@ export default function App() {
       )
     : null;
 
+  const effectiveSidebarMode = narrowViewport && sidebarMode === "expanded" ? "compact" : sidebarMode;
+  const sidebarToggleKey =
+    effectiveSidebarMode === "expanded"
+      ? "nav.sidebar.compact"
+      : effectiveSidebarMode === "compact"
+        ? "nav.sidebar.hide"
+        : "nav.sidebar.expand";
+
   return (
     <Tabs
       className="shell"
@@ -298,6 +481,23 @@ export default function App() {
           }
         }}
       >
+        <Hint label={t(sidebarToggleKey) + " · Ctrl+B"}>
+          <Button
+            variant="tool"
+            className="titlebar-nav-toggle"
+            aria-label={t(sidebarToggleKey)}
+            aria-keyshortcuts="Control+B"
+            onClick={cycleSidebarMode}
+          >
+            {effectiveSidebarMode === "expanded" ? (
+              <PanelLeftClose size={15} strokeWidth={1.8} aria-hidden="true" />
+            ) : effectiveSidebarMode === "compact" ? (
+              <PanelLeft size={15} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <PanelLeftOpen size={15} strokeWidth={1.8} aria-hidden="true" />
+            )}
+          </Button>
+        </Hint>
         <span className="brand">
           <span className="brand-dot" />
           Meerkat
@@ -322,25 +522,31 @@ export default function App() {
             </button>
           </Hint>
         )}
-        <input
-          className="find"
-          aria-label={t("action.search")}
-          aria-keyshortcuts="Control+F"
-          placeholder={`${t("action.search")} (Ctrl+F)`}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            if (e.target.value) {
-              const target = resolveSearchTab(tabRef.current, shownIds, section !== "monitor");
-              setPage(null);
-              setTab(target);
-            }
-          }}
-        />
+        <div className="titlebar-search">
+          <Search size={14} strokeWidth={1.8} className="titlebar-search-icon" aria-hidden="true" />
+          <input
+            className="find"
+            aria-label={t("action.search")}
+            aria-keyshortcuts="Control+F"
+            placeholder={t("action.search")}
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              if (e.target.value) {
+                const target = resolveSearchTab(tabRef.current, shownIds, section !== "monitor");
+                setPage(null);
+                setTab(target);
+              }
+            }}
+          />
+          <kbd className="titlebar-kbd" aria-hidden="true">Ctrl+F</kbd>
+        </div>
         <Hint label={t("action.arrange")}>
           <Button
             variant="tool"
+            className="titlebar-arrange"
             aria-label={t("action.arrange")}
+            aria-pressed={page === "layout"}
             onClick={() => {
               setPage(page === "layout" ? null : "layout");
             }}
@@ -351,36 +557,56 @@ export default function App() {
         {ipc.enabled && (
           <span className="winctls">
             <Hint label={t("action.minimize")}>
-              <button className="winctl" onClick={() => void ipc.minimize()} aria-label={t("action.minimize")}>
-                ─
+              <button
+                type="button"
+                className="winctl"
+                onClick={() => void ipc.minimize()}
+                aria-label={t("action.minimize")}
+              >
+                <Minus size={14} strokeWidth={1.8} aria-hidden="true" />
               </button>
             </Hint>
             <Hint label={maximized ? t("action.restore") : t("action.maximize")}>
               <button
+                type="button"
                 className="winctl"
                 onClick={() => void ipc.toggleMaximize()}
                 aria-label={maximized ? t("action.restore") : t("action.maximize")}
               >
-                ▢
+                {maximized ? (
+                  <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
+                ) : (
+                  <Square size={12} strokeWidth={1.8} aria-hidden="true" />
+                )}
               </button>
             </Hint>
             {/* Closing hides the window; Meerkat keeps watching from the tray. The button says
                 so rather than implying it ends the program. */}
             <Hint label={t("action.hideToTray")}>
               <button
+                type="button"
                 className="winctl close"
                 onClick={() => void ipc.closeWindow()}
                 aria-label={t("action.hideToTray")}
               >
-                ✕
+                <X size={14} strokeWidth={1.8} aria-hidden="true" />
               </button>
             </Hint>
           </span>
         )}
       </header>
 
-      <div className="workspace">
-        <Sidebar active={section} onSelect={selectSection} />
+      <div className="workspace" data-sidebar={sidebarMode}>
+        <Sidebar
+          active={section}
+          onSelect={selectSection}
+          activeTool={isToolPage(tab) ? tab : null}
+          onSelectTool={(tool) => {
+            setPage(null);
+            setTab(tool);
+          }}
+          mode={sidebarMode}
+        />
         <div className="workspace-body">
           {section === "monitor" && (
             <div className="tabbar">

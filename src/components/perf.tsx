@@ -223,7 +223,7 @@ function MetricReportCard({
   ];
   const vramBytes = metric.key === "vramPercent" ? session.report?.stats.find((entry) => entry.key === "vramUsedBytes") : undefined;
   return (
-    <Card title={t(metric.labelKey)} tone={metric.tone}>
+    <Card title={t(metric.labelKey)} tone={metric.tone} className="perf-report-card bg-surface-2 border-border">
       <div className="detail-figures grid grid-cols-5 gap-2">
         {figures.map(([label, value]) => (
           <Stat key={label} label={label} value={formatPerfValue(value, metric.unit, units)} />
@@ -729,63 +729,65 @@ export function PerfTab() {
                   }
                 />
               ) : (
-                <table className="perf-table" aria-label={t("perf.history.title")}>
-                  <thead>
-                    <tr>
-                      <th scope="col">{t("perf.table.target")}</th>
-                      <th scope="col">{t("perf.table.time")}</th>
-                      <th scope="col" className="perf-col-right">
-                        {t("perf.table.duration")}
-                      </th>
-                      <th scope="col">{t("perf.table.verdict")}</th>
-                      <th scope="col" className="perf-col-right">
-                        {t("perf.table.action")}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sessions.map((session) => {
-                      const seconds = sessionSeconds(session);
-                      const sessionMode = t(session.mode === "app" ? "perf.mode.app" : "perf.mode.foreground");
-                      const name = perfTargetLabel({ mode: session.mode, name: session.targetName }, sessionMode);
-                      return (
-                        <tr key={session.id} data-open={openId === session.id ? "" : undefined}>
-                          <td>
-                            <span className="perf-cell-target">{name}</span>
-                            <span className="perf-cell-sub">{sessionMode}</span>
-                          </td>
-                          <td className="perf-cell-time num">{formatTime(session.startedAtMs, units.locale)}</td>
-                          <td className="perf-col-right num">
-                            {seconds === null ? "—" : formatDuration(seconds, units.locale, { short: true })}
-                          </td>
-                          <td>
-                            <Pill tone={VERDICT_TONE[session.verdict]}>{t(perfVerdictKey(session.verdict))}</Pill>
-                          </td>
-                          <td>
-                            <div className="perf-row-actions">
-                              <Button
-                                variant="chip"
-                                className="border-input"
-                                onClick={() => openResult(session.id)}
-                              >
-                                {t("perf.history.open")}
-                              </Button>
-                              <Hint label={t("perf.history.delete")}>
+                <div className="perf-table-wrap">
+                  <table className="perf-table" aria-label={t("perf.history.title")}>
+                    <thead>
+                      <tr>
+                        <th scope="col">{t("perf.table.target")}</th>
+                        <th scope="col">{t("perf.table.time")}</th>
+                        <th scope="col" className="perf-col-right">
+                          {t("perf.table.duration")}
+                        </th>
+                        <th scope="col">{t("perf.table.verdict")}</th>
+                        <th scope="col" className="perf-col-right">
+                          {t("perf.table.action")}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sessions.map((session) => {
+                        const seconds = sessionSeconds(session);
+                        const sessionMode = t(session.mode === "app" ? "perf.mode.app" : "perf.mode.foreground");
+                        const name = perfTargetLabel({ mode: session.mode, name: session.targetName }, sessionMode);
+                        return (
+                          <tr key={session.id} data-open={openId === session.id ? "" : undefined}>
+                            <td>
+                              <span className="perf-cell-target">{name}</span>
+                              <span className="perf-cell-sub">{sessionMode}</span>
+                            </td>
+                            <td className="perf-cell-time num">{formatTime(session.startedAtMs, units.locale)}</td>
+                            <td className="perf-col-right num">
+                              {seconds === null ? "—" : formatDuration(seconds, units.locale, { short: true })}
+                            </td>
+                            <td>
+                              <Pill tone={VERDICT_TONE[session.verdict]}>{t(perfVerdictKey(session.verdict))}</Pill>
+                            </td>
+                            <td>
+                              <div className="perf-row-actions">
                                 <Button
-                                  variant="mute"
-                                  aria-label={t("perf.history.delete")}
-                                  onClick={() => setPendingDeleteId(session.id)}
+                                  variant="chip"
+                                  className="border-input"
+                                  onClick={() => openResult(session.id)}
                                 >
-                                  <Trash2 aria-hidden className="size-3.5" />
+                                  {t("perf.history.open")}
                                 </Button>
-                              </Hint>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                                <Hint label={t("perf.history.delete")}>
+                                  <Button
+                                    variant="mute"
+                                    aria-label={t("perf.history.delete")}
+                                    onClick={() => setPendingDeleteId(session.id)}
+                                  >
+                                    <Trash2 aria-hidden className="size-3.5" />
+                                  </Button>
+                                </Hint>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </Card>
           ),

@@ -253,6 +253,41 @@ impl AppHistory {
         let _ = tx.commit();
     }
 
+    /// Looks up the most recently recorded executable path whose lowercase leaf filename matches
+    /// `exe_name` (e.g. `chrome.exe`), checking pending samples first and then SQLite history.
+    pub fn exe_path_for_name(&self, exe_name: &str) -> Option<String> {
+        let lower = exe_name.trim().to_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        let matches = |exe: &str| {
+            exe.trim()
+                .rsplit(['\\', '/'])
+                .next()
+                .is_some_and(|leaf| leaf.eq_ignore_ascii_case(&lower))
+        };
+        if let Some(acc) = self.pending.values().find(|acc| !acc.exe.is_empty() && matches(&acc.exe)) {
+            return Some(acc.exe.clone());
+        }
+        let escaped = escape_like(&lower);
+        let suffix_backslash = format!("%\\{escaped}");
+        let suffix_slash = format!("%/{escaped}");
+        let mut stmt = self
+            .db
+            .prepare(
+                "SELECT exe FROM apps
+                 WHERE lower(exe) = ?1 OR lower(exe) LIKE ?2 ESCAPE '!' OR lower(exe) LIKE ?3 ESCAPE '!'
+                 ORDER BY id DESC LIMIT 1",
+            )
+            .ok()?;
+        let found: Option<String> = stmt
+            .query_row(params![lower, suffix_backslash, suffix_slash], |row| row.get(0))
+            .optional()
+            .ok()
+            .flatten();
+        found.filter(|exe| !exe.is_empty() && matches(exe))
+    }
+
     /// The heaviest apps between `from` and `to` (Unix seconds) by one measure.
     pub fn ranking(&self, from: u64, to: u64, by: RankBy, limit: usize) -> Vec<AppUsage> {
         let order = match by {
@@ -342,6 +377,17 @@ impl AppHistory {
         });
         rows.map(|mapped| mapped.filter_map(Result::ok).collect()).unwrap_or_default()
     }
+}
+
+fn escape_like(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '!' | '%' | '_') {
+            out.push('!');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn upsert_app(tx: &rusqlite::Transaction<'_>, key: &str, a: &Accumulator) -> Option<i64> {
@@ -488,5 +534,62 @@ mod tests {
         assert!(h.ranking(0, u64::MAX / 2, RankBy::Cpu, 5).is_empty());
         let apps: i64 = h.db.query_row("SELECT COUNT(*) FROM apps", [], |r| r.get(0)).unwrap();
         assert_eq!(apps, 0, "an app with no rows left is forgotten too");
+    }
+
+    #[test]
+    fn exe_path_for_name_finds_pending_and_flushed_apps_without_suffix_false_positives() {
+        let mut h = memory_db();
+        let mut my_code = app("mycode", 40.0, 100, 0.0);
+        my_code.exe_path = r"C:\Tools\mycode.exe".into();
+        let mut real_code = app("code", 30.0, 100, 0.0);
+        real_code.exe_path = r"C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe".into();
+
+        // Pending before flush.
+        h.record(&snapshot(T0, vec![my_code.clone(), real_code.clone()]), 2.0);
+        assert_eq!(
+            h.exe_path_for_name("code.exe").as_deref(),
+            Some(r"C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe")
+        );
+        assert_eq!(h.exe_path_for_name("  CODE.EXE ").as_deref(), Some(r"C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe"));
+        assert_eq!(h.exe_path_for_name("other.exe"), None);
+        assert_eq!(h.exe_path_for_name(""), None);
+
+        // After flush (app closed, pending empty), SQLite serves it.
+        h.flush();
+        assert!(h.pending.is_empty());
+        assert_eq!(
+            h.exe_path_for_name("code.exe").as_deref(),
+            Some(r"C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe")
+        );
+
+        // Only mycode.exe in DB does not match code.exe.
+        let mut h2 = memory_db();
+        h2.record(&snapshot(T0, vec![my_code]), 2.0);
+        h2.flush();
+        assert_eq!(h2.exe_path_for_name("code.exe"), None);
+        assert_eq!(h2.exe_path_for_name("mycode.exe").as_deref(), Some(r"C:\Tools\mycode.exe"));
+
+        // Underscores and LIKE wildcards in executable names must be escaped so a newer
+        // `myxapp.exe` row cannot shadow `my_app.exe` via LIKE `_`.
+        let mut h3 = memory_db();
+        let mut underscore_app = app("my_app", 30.0, 100, 0.0);
+        underscore_app.exe_path = r"C:\Apps\my_app.exe".into();
+        let mut decoy_app = app("myxapp", 30.0, 100, 0.0);
+        decoy_app.exe_path = r"C:\Apps\myxapp.exe".into();
+        let mut pct_app = app("pct", 30.0, 100, 0.0);
+        pct_app.exe_path = r"C:\Apps\100%tool!1.exe".into();
+
+        h3.record(&snapshot(T0, vec![underscore_app, pct_app]), 2.0);
+        h3.flush();
+        h3.record(&snapshot(T0 + 60, vec![decoy_app]), 2.0);
+        h3.flush();
+        assert_eq!(
+            h3.exe_path_for_name("my_app.exe").as_deref(),
+            Some(r"C:\Apps\my_app.exe")
+        );
+        assert_eq!(
+            h3.exe_path_for_name("100%tool!1.exe").as_deref(),
+            Some(r"C:\Apps\100%tool!1.exe")
+        );
     }
 }

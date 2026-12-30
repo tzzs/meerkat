@@ -166,6 +166,7 @@ export function AppMenu({
       {items.map((item) => (
         <button
           key={item.id}
+          type="button"
           role="menuitem"
           tabIndex={-1}
           className={`menu-item${item.danger ? " danger" : ""}`}

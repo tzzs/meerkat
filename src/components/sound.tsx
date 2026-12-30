@@ -6,6 +6,7 @@ import { useStore } from "../lib/store";
 import type { AudioEndpoint, AudioSession, AudioState } from "../lib/types";
 import { AppIcon, Card, Pill, Sections } from "./ui";
 import { Button } from "./ui/button";
+import { EmptyState } from "./ui/empty-state";
 import { Hint } from "./ui/tooltip";
 import { Slider } from "./ui/slider";
 
@@ -78,7 +79,7 @@ export function SoundTab() {
     return (
       <div className="stack">
         <Card title={t("sound.title")}>
-          <p className="empty">{failure ?? t("state.noData")}</p>
+          <EmptyState kind={failure ? "empty" : "loading"} title={failure ?? t("state.loading")} />
         </Card>
       </div>
     );
@@ -326,7 +327,7 @@ function SessionRow({ session, hold }: { session: AudioSession; hold?: Hold }) {
   const name = owner?.name?.trim() || session.displayName?.trim() || t("label.pidName", { pid: session.pid });
   const capture = session.role === "capture" || !hold;
   return (
-    <div className={capture ? "mix-row mix-capture-row" : "mix-row"}>
+    <div className={[capture ? "mix-row mix-capture-row" : "mix-row", !session.active ? "inactive" : ""].filter(Boolean).join(" ")}>
       <span className="mix-icon" aria-hidden>
         {session.displayName === "System Sounds" ? <Bell size={18} /> :
           <AppIcon name={name} seed={String(session.pid)} exePath={owner?.exePath || undefined}

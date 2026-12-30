@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type {
   AppInfo,
@@ -54,7 +54,8 @@ vi.mock("../lib/ipc", () => ({
   listenNavigate: vi.fn(async () => () => {}),
 }));
 
-import { StoreProvider, fallbackSettings } from "../lib/store";
+import { listenMetrics } from "../lib/ipc";
+import { StoreProvider, fallbackSettings, useStore } from "../lib/store";
 import { TooltipProvider } from "./ui/tooltip";
 import { BatteryTab, CpuTab, MemoryTab, OverviewTab, DiskTab, NetworkTab } from "./tabs";
 import { HistoryTab } from "./history";
@@ -387,6 +388,433 @@ describe("Thermal readings", () => {
     await waitFor(() => expect(mockIpc.historySeries).toHaveBeenCalled());
     expect(screen.queryByText(/Highest available temperature/)).toBeNull();
     expect(screen.queryByText("0%")).toBeNull();
+  });
+
+  it("renders desktop thermal mode with temp history when hasBattery is false", async () => {
+    const now = Date.now();
+    const sample = makeSnapshot({
+      battery: {
+        hasBattery: false,
+        onAcPower: true,
+        chargePercent: null,
+        isCharging: false,
+        isCritical: false,
+        remainingSeconds: null,
+        powerWatts: null,
+        designCapacityWh: null,
+        fullChargeCapacityWh: null,
+        healthPercent: null,
+        cycleCount: null,
+        source: "unavailable",
+        history: [],
+        capacityHistory: [],
+      },
+    });
+    sample.temperature = {
+      cpuCelsius: 58,
+      gpuCelsius: 46,
+      hottest: 58,
+      availability: "ok",
+      sensors: [],
+      history: [56, 58],
+    };
+    mockIpc.snapshot.mockResolvedValue(sample);
+    mockIpc.historySeries.mockResolvedValue({
+      metric: "temp",
+      bucketSeconds: 60,
+      rangeSeconds: 3600,
+      points: [
+        { atMs: now - 120_000, value: 54, secondary: 56 },
+        { atMs: now - 60_000, value: 58, secondary: 60 },
+      ],
+    });
+
+    renderWithProviders(<BatteryTab />);
+
+    expect(await screen.findByText("58°C")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Battery" })).toBeNull();
+    await waitFor(() => expect(mockIpc.historySeries).toHaveBeenCalledWith("temp", 3600));
+    expect(await screen.findByText("Highest available temperature · source can change")).toBeTruthy();
+    expect(screen.getByText(/Low 54°C · Average 56°C · Peak 60°C/)).toBeTruthy();
+  });
+
+  it("renders laptop battery and thermal mode together with battery history", async () => {
+    const now = Date.now();
+    const sample = makeSnapshot({
+      battery: {
+        hasBattery: true,
+        onAcPower: false,
+        chargePercent: 78,
+        isCharging: false,
+        isCritical: false,
+        remainingSeconds: 5400,
+        powerWatts: 18.4,
+        designCapacityWh: 60,
+        fullChargeCapacityWh: 55,
+        healthPercent: 92,
+        cycleCount: 145,
+        source: "ok",
+        history: [80, 79, 78],
+        capacityHistory: [],
+      },
+    });
+    mockIpc.snapshot.mockResolvedValue(sample);
+    mockIpc.historySeries.mockResolvedValue({
+      metric: "battery",
+      bucketSeconds: 60,
+      rangeSeconds: 3600,
+      points: [
+        { atMs: now - 120_000, value: 80, secondary: null },
+        { atMs: now - 60_000, value: 78, secondary: null },
+      ],
+    });
+
+    renderWithProviders(<BatteryTab />);
+
+    expect(await screen.findByRole("heading", { name: "Battery" })).toBeTruthy();
+    expect(screen.getByText("78%")).toBeTruthy();
+    expect(screen.getByText("Drawing 18.4 W")).toBeTruthy();
+    expect(screen.getByText("92%")).toBeTruthy();
+    expect(screen.getByText("145")).toBeTruthy();
+    expect(screen.getByText("60 Wh")).toBeTruthy();
+    expect(screen.getByText("55 Wh")).toBeTruthy();
+    expect(screen.getByText("52°C")).toBeTruthy();
+    await waitFor(() => expect(mockIpc.historySeries).toHaveBeenCalledWith("battery", 3600));
+  });
+
+  it("renders GPU fanTargetRpm and libre.fans rows and hides board-fan fallback when board fan exists", async () => {
+    const sample = makeSnapshot();
+    sample.temperature = {
+      cpuCelsius: null,
+      gpuCelsius: null,
+      hottest: 60,
+      availability: "ok",
+      sensors: [],
+      history: [],
+      libre: {
+        state: "ready",
+        receivedAtMs: Date.now(),
+        temperatures: [
+          { id: "/amdcpu/0/temperature/2", label: "CPU (Tctl/Tdie)", value: 60, cpu: true, board: false },
+        ],
+        fans: [
+          { id: "/lpc/nct6798d/fan/0", label: "Chassis Fan #1", value: 1120, cpu: false, board: true },
+          { id: "/lpc/nct6798d/fan/1", label: "AIO Pump", value: 2450, cpu: false, board: true },
+        ],
+      },
+    };
+    sample.gpu.adapters = [
+      {
+        index: 0,
+        name: "RTX 4080",
+        temperatureC: 48,
+        fanPercent: 35,
+        fanTargetRpm: [950, 1200],
+        powerWatts: 55,
+        dedicatedTotalBytes: 16e9,
+        dedicatedUsedBytes: 2e9,
+        sharedUsedBytes: 0,
+        utilizationPercent: 10,
+      },
+    ];
+    mockIpc.snapshot.mockResolvedValue(sample);
+
+    renderWithProviders(<BatteryTab />);
+
+    expect(await screen.findByText("Chassis Fan #1")).toBeTruthy();
+    expect(screen.getByText("1120 RPM")).toBeTruthy();
+    expect(screen.getByText("AIO Pump")).toBeTruthy();
+    expect(screen.getByText("2450 RPM")).toBeTruthy();
+    expect(screen.getByText("RTX 4080 · Fan 1 target")).toBeTruthy();
+    expect(screen.getByText("950 RPM")).toBeTruthy();
+    expect(screen.getByText("RTX 4080 · Fan 2 target")).toBeTruthy();
+    expect(screen.getByText("1200 RPM")).toBeTruthy();
+    expect(screen.queryByText("Motherboard and case fans")).toBeNull();
+  });
+
+  it("handles NaN, non-finite, nullish, and malformed thermal payloads without crashing or printing NaN/Invalid Date", async () => {
+    const sample = makeSnapshot({
+      takenAtMs: Number.NaN,
+      temperature: {
+        cpuCelsius: Number.NaN,
+        gpuCelsius: Number.POSITIVE_INFINITY,
+        hottest: Number.NaN,
+        availability: "partial",
+        sensors: [
+          null as unknown as Snapshot["temperature"]["sensors"][number],
+          { id: undefined as unknown as string, label: "", celsius: Number.NaN },
+        ],
+        history: [],
+        libre: {
+          state: "ready",
+          receivedAtMs: Number.NaN,
+          temperatures: [
+            { id: undefined as unknown as string, label: undefined as unknown as string, value: Number.NaN, cpu: true, board: false },
+            { id: "", label: "", value: 41, cpu: false, board: true },
+          ],
+          fans: [
+            { id: undefined as unknown as string, label: undefined as unknown as string, value: Number.NaN, cpu: false, board: false },
+          ],
+        },
+      },
+      gpu: {
+        totalPercent: null,
+        adapters: [
+          null as unknown as Snapshot["gpu"]["adapters"][number],
+          {
+            index: 0,
+            name: undefined as unknown as string,
+            temperatureC: Number.NaN,
+            fanPercent: Number.POSITIVE_INFINITY,
+            fanTargetRpm: "bad" as unknown as (number | null)[],
+            powerWatts: null,
+            dedicatedTotalBytes: null,
+            dedicatedUsedBytes: null,
+            sharedUsedBytes: null,
+            utilizationPercent: null,
+          },
+          {
+            index: 1,
+            name: "Card X",
+            temperatureC: 51,
+            fanPercent: 40,
+            fanTargetRpm: [Number.NaN, 900],
+            powerWatts: null,
+            dedicatedTotalBytes: null,
+            dedicatedUsedBytes: null,
+            sharedUsedBytes: null,
+            utilizationPercent: null,
+          },
+        ],
+        perProcess: [],
+        availability: "ok",
+        history: [],
+      },
+    });
+    mockIpc.snapshot.mockResolvedValue(sample);
+
+    const { container, unmount } = renderWithProviders(<BatteryTab />);
+
+    expect(await screen.findAllByText("Card X")).toHaveLength(2);
+    expect(screen.getByText("51°C")).toBeTruthy();
+    expect(screen.getByText("41°C")).toBeTruthy();
+    expect(screen.getByText("40%")).toBeTruthy();
+    expect(screen.getByText("900 RPM")).toBeTruthy();
+    expect(container.textContent).not.toContain("NaN");
+    expect(container.textContent).not.toContain("Infinity");
+    expect(container.textContent).not.toContain("Invalid Date");
+    expect(container.textContent).not.toContain("null RPM");
+
+    unmount();
+
+    // Null temperature and gpu objects must also not throw.
+    const nullThermal = makeSnapshot();
+    (nullThermal as unknown as { temperature: unknown; gpu: unknown }).temperature = null;
+    (nullThermal as unknown as { temperature: unknown; gpu: unknown }).gpu = null;
+    mockIpc.snapshot.mockResolvedValue(nullThermal);
+
+    renderWithProviders(<BatteryTab />);
+    expect(await screen.findByText("Ryzen 9 7950X")).toBeTruthy();
+  });
+
+  it("maps unknown libre.state values to the failed fallback instead of an unknown i18n key", async () => {
+    const sample = makeSnapshot();
+    sample.temperature = {
+      cpuCelsius: 50,
+      gpuCelsius: 45,
+      hottest: 50,
+      availability: "ok",
+      sensors: [],
+      history: [],
+      libre: {
+        state: "unexpected_state" as NonNullable<Snapshot["temperature"]["libre"]>["state"],
+        receivedAtMs: null,
+        temperatures: [],
+        fans: [],
+      },
+    };
+    mockIpc.snapshot.mockResolvedValue(sample);
+
+    renderWithProviders(<BatteryTab />);
+
+    expect(await screen.findByText("Local provider unavailable or invalid")).toBeTruthy();
+    expect(screen.queryByText(/temperature\.libre\./)).toBeNull();
+  });
+});
+
+function DetailProbe() {
+  const { detailKey, detailSeed } = useStore();
+  return (
+    <div data-testid="detail-probe">
+      {detailKey ?? ""}|{detailSeed ? `${detailSeed.key}:${detailSeed.name}:${detailSeed.exePath}:${detailSeed.kind}` : ""}
+    </div>
+  );
+}
+
+describe("MemoryTab AppTreemap behavior", () => {
+  it("clicking an app box invokes openDetail with expected key and seed", async () => {
+    const apps = [
+      makeApp({ key: "c:\\apps\\alpha.exe", name: "Alpha App", exePath: "C:\\apps\\alpha.exe", kind: "app", memoryBytes: 2_000_000_000 }),
+      makeApp({ key: "c:\\apps\\beta.exe", name: "Beta App", exePath: "C:\\apps\\beta.exe", kind: "background", memoryBytes: 1_000_000_000 }),
+    ];
+    mockIpc.snapshot.mockResolvedValue(makeSnapshot({ apps }));
+
+    renderWithProviders(
+      <>
+        <MemoryTab />
+        <DetailProbe />
+      </>,
+    );
+
+    const map = await screen.findByRole("group", { name: "Memory map" });
+    const alphaBox = within(map).getByRole("button", { name: /Alpha App/ });
+    fireEvent.click(alphaBox);
+
+    expect(screen.getByTestId("detail-probe").textContent).toBe(
+      "c:\\apps\\alpha.exe|c:\\apps\\alpha.exe:Alpha App:C:\\apps\\alpha.exe:app",
+    );
+  });
+
+  it("groups >20 or tiny apps into Everything else, supports double-click/Enter/Space drill-down, and returns via Back", async () => {
+    const apps: AppInfo[] = Array.from({ length: 22 }, (_, i) =>
+      makeApp({
+        key: `c:\\apps\\app-${i}.exe`,
+        name: `App ${String(i).padStart(2, "0")}`,
+        exePath: `C:\\apps\\app-${i}.exe`,
+        memoryBytes: i < 20 ? (30 - i) * 100_000_000 : 200_000_000,
+      }),
+    );
+    // Add an app well below MIN_SHARE (0.5%) of the top-level total (~40.4 GB) that clears MIN_SHARE inside the drilled level.
+    apps.push(
+      makeApp({
+        key: "c:\\apps\\tiny.exe",
+        name: "Tiny Daemon",
+        exePath: "C:\\apps\\tiny.exe",
+        memoryBytes: 20_000_000,
+      }),
+    );
+    mockIpc.snapshot.mockResolvedValue(makeSnapshot({ apps }));
+
+    renderWithProviders(
+      <>
+        <MemoryTab />
+        <DetailProbe />
+      </>,
+    );
+
+    const map = await screen.findByRole("group", { name: "Memory map" });
+    // 20 named app boxes + 1 "Everything else" box.
+    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(20);
+    const otherBox = () => map.querySelector<HTMLElement>(".treemap-box.other")!;
+    expect(otherBox()).not.toBeNull();
+    expect(otherBox().getAttribute("aria-label")).toContain("Everything else");
+    expect(otherBox().getAttribute("aria-label")).toContain("3 apps");
+
+    // 1. Double-click drills into "Everything else".
+    fireEvent.doubleClick(otherBox());
+    expect(await screen.findByRole("button", { name: "Back" })).toBeTruthy();
+    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(3);
+    expect(within(map).getByRole("button", { name: /Tiny Daemon/ })).toBeTruthy();
+
+    // Clicking a folded app box opens its detail sheet.
+    fireEvent.click(within(map).getByRole("button", { name: /Tiny Daemon/ }));
+    expect(screen.getByTestId("detail-probe").textContent).toContain("c:\\apps\\tiny.exe");
+
+    // Back returns to top-level view.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(20);
+
+    // 2. Enter drills down, then Back returns.
+    fireEvent.keyDown(otherBox(), { key: "Enter" });
+    expect(await screen.findByRole("button", { name: "Back" })).toBeTruthy();
+    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+
+    // 3. Space drills down, then Back returns.
+    fireEvent.keyDown(otherBox(), { key: " " });
+    expect(await screen.findByRole("button", { name: "Back" })).toBeTruthy();
+    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+
+  it("renders treemap.empty fallback when apps list is empty or all apps have zero memory", async () => {
+    mockIpc.snapshot.mockResolvedValue(makeSnapshot({ apps: [] }));
+    const emptyView = renderWithProviders(<MemoryTab />);
+    expect(await screen.findByText("Nothing measured yet.")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Memory map" })).toBeNull();
+    emptyView.unmount();
+
+    mockIpc.snapshot.mockResolvedValue(
+      makeSnapshot({
+        apps: [
+          makeApp({ key: "z1", name: "Zero One", memoryBytes: 0 }),
+          makeApp({ key: "z2", name: "Zero Two", memoryBytes: 0 }),
+        ],
+      }),
+    );
+    renderWithProviders(<MemoryTab />);
+    expect(await screen.findByText("Nothing measured yet.")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Memory map" })).toBeNull();
+  });
+
+  it("holds treemap layout stable while pointer hovers across live snapshot updates and updates on pointer leave", async () => {
+    let pushMetrics: ((snapshot: Snapshot) => void) | null = null;
+    vi.mocked(listenMetrics).mockImplementationOnce(async (cb) => {
+      pushMetrics = cb;
+      return () => {
+        pushMetrics = null;
+      };
+    });
+
+    const t0 = Date.now();
+    const initialApps = [
+      makeApp({ key: "a", name: "Alpha", memoryBytes: 4_000_000_000 }),
+      makeApp({ key: "b", name: "Beta", memoryBytes: 1_000_000_000 }),
+    ];
+    mockIpc.snapshot.mockResolvedValue(makeSnapshot({ takenAtMs: t0, apps: initialApps }));
+
+    const { container } = renderWithProviders(<MemoryTab />);
+    const map = await screen.findByRole("group", { name: "Memory map" });
+    const card = container.querySelector<HTMLElement>(".app-map-card")!;
+    expect(card).not.toBeNull();
+    await waitFor(() => expect(pushMetrics).not.toBeNull());
+
+    const alphaBefore = within(map).getByRole("button", { name: /Alpha/ });
+    expect(alphaBefore.style.width).toBe("80%");
+    expect(alphaBefore.getAttribute("aria-label")).toContain("4.00\u00a0GB");
+
+    // Hover over the treemap card to freeze layout.
+    fireEvent.pointerEnter(card);
+
+    // Push a live snapshot update that reverses Alpha and Beta memory sizes.
+    act(() => {
+      pushMetrics!(
+        makeSnapshot({
+          takenAtMs: t0 + 1000,
+          apps: [
+            makeApp({ key: "a", name: "Alpha", memoryBytes: 1_000_000_000 }),
+            makeApp({ key: "b", name: "Beta", memoryBytes: 9_000_000_000 }),
+          ],
+        }),
+      );
+    });
+
+    // While hovered, Alpha keeps its held 80% / 4.00 GB layout.
+    const alphaHeld = within(map).getByRole("button", { name: /Alpha/ });
+    expect(alphaHeld.style.width).toBe("80%");
+    expect(alphaHeld.getAttribute("aria-label")).toContain("4.00\u00a0GB");
+
+    // Pointer leaves: treemap releases hold and reflects the latest snapshot.
+    fireEvent.pointerLeave(card);
+
+    await waitFor(() => {
+      const betaAfter = within(map).getByRole("button", { name: /Beta/ });
+      expect(betaAfter.style.width).toBe("90%");
+      expect(betaAfter.getAttribute("aria-label")).toContain("9.00\u00a0GB");
+    });
   });
 });
 

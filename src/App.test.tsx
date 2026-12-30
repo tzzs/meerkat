@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App from "./App";
+import App, { fromUrl } from "./App";
+import * as ipcModule from "./lib/ipc";
 import { ipc } from "./lib/ipc";
 import { fallbackSettings, StoreProvider } from "./lib/store";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { screenTime } from "./lib/screenTime";
 import { Sidebar } from "./components/Sidebar";
+import type { Snapshot } from "./lib/types";
 
 vi.mock("./components/ScreenTime", () => ({ ScreenTime: () => <h1>Screen Time</h1> }));
 vi.mock("./components/bluetooth", () => ({ BluetoothTab: () => <h1>Bluetooth</h1> }));
@@ -25,15 +27,149 @@ async function open(openWindowOn: string, visible: string[]) {
   await waitFor(() => expect(settings).toHaveBeenCalled());
 }
 
+function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
+  return {
+    takenAtMs: Date.now(),
+    machine: {
+      hostname: "TEST-PC",
+      osVersion: "Windows 11",
+      chipName: "Ryzen 9 7950X",
+      physicalCores: 16,
+      logicalCores: 32,
+      totalMemoryBytes: 32 * 1000 * 1000 * 1000,
+      uptimeSeconds: 7200,
+    },
+    cpu: {
+      totalPercent: 34,
+      userPercent: 25,
+      privilegedPercent: 9,
+      corePercents: [30, 38],
+      processorQueueLength: 1,
+      history: [22, 28, 34],
+    },
+    memory: {
+      totalBytes: 32 * 1000 * 1000 * 1000,
+      inUseBytes: 16 * 1000 * 1000 * 1000,
+      availableBytes: 16 * 1000 * 1000 * 1000,
+      cachedBytes: 4 * 1000 * 1000 * 1000,
+      committedBytes: 18 * 1000 * 1000 * 1000,
+      commitLimitBytes: 36 * 1000 * 1000 * 1000,
+      pagefileTotalBytes: 4 * 1000 * 1000 * 1000,
+      pagefileUsedBytes: 512 * 1000 * 1000,
+      pagedPoolBytes: 400 * 1000 * 1000,
+      nonpagedPoolBytes: 200 * 1000 * 1000,
+      pressurePercent: 50,
+      history: [45, 48, 50],
+    },
+    disk: {
+      readBytesPerSecond: 0,
+      writeBytesPerSecond: 0,
+      readBytesToday: 0,
+      writeBytesToday: 0,
+      volumes: [],
+      historyRead: [0],
+      historyWrite: [0],
+      availability: "ok",
+    },
+    network: {
+      downloadBytesPerSecond: 0,
+      uploadBytesPerSecond: 0,
+      downloadBytesToday: 0,
+      uploadBytesToday: 0,
+      adapters: [],
+      connections: 0,
+      historyDownload: [0],
+      historyUpload: [0],
+      listening: [],
+    },
+    gpu: {
+      totalPercent: 0,
+      adapters: [],
+      perProcess: [],
+      availability: "ok",
+      history: [0],
+    },
+    battery: {
+      hasBattery: false,
+      onAcPower: true,
+      chargePercent: null,
+      isCharging: false,
+      isCritical: false,
+      remainingSeconds: null,
+      powerWatts: null,
+      designCapacityWh: null,
+      fullChargeCapacityWh: null,
+      healthPercent: null,
+      cycleCount: null,
+      source: "unavailable",
+      history: [],
+      capacityHistory: [],
+    },
+    temperature: {
+      cpuCelsius: null,
+      gpuCelsius: null,
+      hottest: null,
+      sensors: [],
+      availability: "unavailable",
+      history: [],
+    },
+    apps: [
+      {
+        key: "c:\\dev\\node.exe",
+        name: "Node Dev Server",
+        exePath: "C:\\dev\\node.exe",
+        kind: "app",
+        mainPid: 4242,
+        processCount: 1,
+        cpuPercent: 12,
+        memoryBytes: 256 * 1000 * 1000,
+        readBytesPerSecond: 0,
+        writeBytesPerSecond: 0,
+        readBytesTotal: 0,
+        writeBytesTotal: 0,
+        connections: 0,
+        listeningPorts: [],
+        oldestStartedAtMs: Date.now() - 60_000,
+        windows: [],
+        pids: [4242],
+        unmeasuredProcesses: 0,
+        services: [],
+        canQuit: true,
+        control: { efficiency: false, priority: null, muteAlerts: false, paused: false },
+        project: null,
+      },
+    ],
+    processCount: 1,
+    samplerCostMicroseconds: 900,
+    ...overrides,
+  };
+}
+
+function mockMatchMedia(narrow: boolean) {
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+    matches: query === "(max-width: 940px)" ? narrow : false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }));
+}
+
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
 });
 
 afterEach(() => {
+  delete window.__MEERKAT_DEST__;
+  window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
   cleanup();
   vi.restoreAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe("workspace", () => {
@@ -103,5 +239,145 @@ describe("workspace", () => {
     } finally {
       ipc.enabled = enabled;
     }
+  });
+
+  it("cycles sidebar modes expanded -> compact -> hidden -> expanded, persists in localStorage, and sets aria-hidden", async () => {
+    mockMatchMedia(false);
+    await open("overview", ["overview", "cpu"]);
+
+    const workspace = find(".workspace");
+    const nav = find("nav.workspace-nav");
+    const toggle = find(".titlebar-nav-toggle");
+
+    expect(workspace.dataset.sidebar).toBe("expanded");
+    expect(nav.hasAttribute("aria-hidden")).toBe(false);
+    expect(toggle.getAttribute("aria-label")).toBe("Narrow sidebar");
+
+    fireEvent.click(toggle);
+    expect(workspace.dataset.sidebar).toBe("compact");
+    expect(localStorage.getItem("meerkat.sidebarMode")).toBe("compact");
+    expect(toggle.getAttribute("aria-label")).toBe("Hide sidebar");
+
+    fireEvent.click(toggle);
+    expect(workspace.dataset.sidebar).toBe("hidden");
+    expect(localStorage.getItem("meerkat.sidebarMode")).toBe("hidden");
+    expect(nav.getAttribute("aria-hidden")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe("Expand sidebar");
+
+    chord("b", "ctrlKey");
+    expect(workspace.dataset.sidebar).toBe("expanded");
+    expect(localStorage.getItem("meerkat.sidebarMode")).toBe("expanded");
+    expect(nav.hasAttribute("aria-hidden")).toBe(false);
+  });
+
+  it("restores persisted sidebar mode from localStorage on mount", async () => {
+    mockMatchMedia(false);
+    localStorage.setItem("meerkat.sidebarMode", "compact");
+    await open("overview", ["overview"]);
+    expect(find(".workspace").dataset.sidebar).toBe("compact");
+  });
+
+  it("skips redundant compact step when toggling sidebar at <= 940px narrow viewports", async () => {
+    mockMatchMedia(true);
+    await open("overview", ["overview"]);
+
+    const workspace = find(".workspace");
+    const toggle = find(".titlebar-nav-toggle");
+    expect(workspace.dataset.sidebar).toBe("expanded");
+    expect(toggle.getAttribute("aria-label")).toBe("Hide sidebar");
+
+    fireEvent.click(toggle);
+    expect(workspace.dataset.sidebar).toBe("hidden");
+    expect(toggle.getAttribute("aria-label")).toBe("Expand sidebar");
+
+    chord("b", "ctrlKey");
+    expect(workspace.dataset.sidebar).toBe("expanded");
+    expect(toggle.getAttribute("aria-label")).toBe("Hide sidebar");
+  });
+
+  it("accepts startup in fromUrl, ?dest=startup, and listenNavigate", async () => {
+    expect(fromUrl("?tab=startup")).toBe("startup");
+
+    window.history.replaceState(null, "", "/?dest=startup");
+    await open("overview", ["overview", "cpu"]);
+    await waitFor(() => expect(find("main h1").textContent).toBe("Startup items"));
+    expect(find('[data-nav-tool="startup"]').getAttribute("aria-current")).toBe("page");
+    expect(window.location.search).toBe("");
+
+    cleanup();
+    sessionStorage.clear();
+
+    let emitNavigate!: (destination: string) => void;
+    vi.spyOn(ipcModule, "listenNavigate").mockImplementation(async (handler) => {
+      emitNavigate = handler;
+      return () => {};
+    });
+
+    window.history.replaceState(null, "", "/?tab=cpu&dest=startup");
+    await open("overview", ["overview", "cpu"]);
+
+    // ?tab=cpu takes precedence for tab, while ?dest=startup is stripped and ?tab=cpu preserved.
+    await waitFor(() => expect(window.location.search).toBe("?tab=cpu"));
+    expect(selectedTab()).toBe("CPU");
+
+    emitNavigate("startup");
+    await waitFor(() => expect(find("main h1").textContent).toBe("Startup items"));
+    expect(find('[data-nav-tool="startup"]').getAttribute("aria-current")).toBe("page");
+  });
+
+  it("consumes cold-launch window.__MEERKAT_DEST__ once and does not replay on reload", async () => {
+    window.history.replaceState(null, "", "/?dest=settings");
+    window.__MEERKAT_DEST__ = "settings";
+
+    await open("overview", ["overview"]);
+    await waitFor(() => expect(active()).toBe("settings"));
+    expect(window.__MEERKAT_DEST__).toBeUndefined();
+    expect(window.location.search).toBe("");
+
+    // Simulate ErrorBoundary reload where Tauri initialization_script re-injects window.__MEERKAT_DEST__.
+    cleanup();
+    window.__MEERKAT_DEST__ = "settings";
+    await open("overview", ["overview"]);
+    await waitFor(() => expect(active()).toBe("monitor"));
+    expect(window.__MEERKAT_DEST__).toBeUndefined();
+  });
+
+  it("waits for a non-null snapshot before resolving cold-launch quit:<key> and opens AppDetailSheet for app:<key>", async () => {
+    vi.spyOn(ipc, "snapshot").mockResolvedValue(null);
+    let pushMetrics!: (snapshot: Snapshot) => void;
+    vi.spyOn(ipcModule, "listenMetrics").mockImplementation(async (handler) => {
+      pushMetrics = handler;
+      return () => {};
+    });
+
+    window.history.replaceState(null, "", "/?dest=" + encodeURIComponent("quit:c:\\dev\\node.exe"));
+    window.__MEERKAT_DEST__ = "quit:c:\\dev\\node.exe";
+
+    await open("overview", ["overview"]);
+    await waitFor(() => expect(pushMetrics).toBeTypeOf("function"));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    // First sampler tick arrives after window creation -> QuitDialog should now appear.
+    pushMetrics(makeSnapshot());
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Node Dev Server"));
+
+    // Subsequent reload must not replay quit:<key>.
+    cleanup();
+    sessionStorage.setItem("meerkat.coldDestConsumed", "1");
+    window.__MEERKAT_DEST__ = "quit:c:\\dev\\node.exe";
+    await open("overview", ["overview"]);
+    await waitFor(() => expect(pushMetrics).toBeTypeOf("function"));
+    pushMetrics(makeSnapshot());
+    await new Promise((done) => setTimeout(done, 20));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    // Fresh cold-launch with app:<key>.
+    cleanup();
+    sessionStorage.clear();
+    window.history.replaceState(null, "", "/?dest=" + encodeURIComponent("app:c:\\dev\\node.exe"));
+    window.__MEERKAT_DEST__ = "app:c:\\dev\\node.exe";
+    await open("overview", ["overview"]);
+    pushMetrics(makeSnapshot());
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Node Dev Server"));
   });
 });

@@ -1,11 +1,13 @@
 .st-apps { container: apps / inline-size; }
 .st-apps header { justify-content: space-between; }
-.st-apps header label { flex: 1 1 110px; max-width: 145px; }
+.st-apps header label { flex: 1 1 130px; max-width: 170px; }
 .st-app-views {
   display: inline-flex;
+  flex-shrink: 0;
   gap: 2px;
   padding: 3px;
   background: var(--surface-2);
+  border: 1px solid var(--line);
   border-radius: var(--r-md);
 }
 .st-app-views button {
@@ -16,6 +18,8 @@
   font-size: 12px;
   border-radius: var(--r-sm);
   color: var(--text-2);
+  white-space: nowrap;
+  transition: color var(--t-fast), background var(--t-fast);
 }
 .st-app-views button:hover { color: var(--text); }
 .st-app-views button[aria-pressed="true"] {
@@ -40,6 +44,7 @@
   border-radius: 26%;
   color: white;
   background: var(--mark);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 .st-letter::before { content: attr(data-initial); }
 .st-cloud { padding-top: 10px; }
@@ -51,9 +56,15 @@
   flex-wrap: wrap;
 }
 .st-cloud-note { font-size: 11.5px; color: var(--text-2); }
+.st-orbit-frame {
+  margin: 12px 0;
+  padding: 14px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
 .st-orbit {
   position: relative;
-  margin: 16px 6px;
   isolation: isolate;
 }
 .screen-time .st-orbit button {
@@ -66,12 +77,20 @@
   border: 0;
   background: transparent;
   box-shadow: none;
+  transition: background var(--t-fast);
+}
+.screen-time .st-orbit button:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .st-orbit .st-mark {
   /* A square of this size fits inside the circular target, corners included. */
   width: 70%;
   height: 70%;
   pointer-events: none;
+  transition: transform var(--t-fast);
+}
+.st-orbit button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .st-orbit button[aria-pressed="true"]::after {
   content: "";
@@ -87,12 +106,13 @@
 /* Draw focus around the artwork, independently of the larger hit area. */
 .screen-time .st-orbit button:focus-visible { outline: none; }
 .st-orbit button:focus-visible .st-mark {
-  outline: 2px dashed var(--text);
-  outline-offset: 1px;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
   border-radius: var(--r-sm);
 }
 .st-cloud-detail {
   background: var(--surface-2);
+  border: 1px solid var(--line);
   color: var(--text);
   padding: 9px 12px;
   border-radius: var(--r-md);
@@ -105,17 +125,34 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  margin: 8px auto -5px;
-  padding: 6px 10px;
+  margin: 10px auto 0;
+  padding: 6px 12px;
   border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
   font-size: 12px;
-  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  font-weight: 500;
+  color: var(--text);
+  transition: background var(--t-fast), border-color var(--t-fast);
 }
-.st-cloud-all:hover { background: var(--surface-2); }
-@container apps (max-width: 355px) {
+.st-cloud-all:hover {
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+}
+@container apps (max-width: 440px) {
   .st-apps header label { flex-basis: 100%; max-width: none; }
+}
+@container apps (max-width: 355px) {
   .st-app-views button { padding-inline: 6px; }
   .st-rank.st-apps li { column-gap: 7px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-app-views button,
+  .screen-time .st-orbit button,
+  .st-orbit .st-mark,
+  .st-cloud-all {
+    transition: none;
+  }
 }
 @media (forced-colors: active) {
   .screen-time .st-app-views button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: 1px; }

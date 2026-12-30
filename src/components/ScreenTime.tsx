@@ -6,7 +6,7 @@ import {
 import { screenTime, type ScreenPrefs, type ScreenReport, type ScreenRow } from "../lib/screenTime";
 import { AppCloud, AppMark, exactUsage } from "./AppCloud";
 import { cloudLimit } from "../lib/appCloudLayout";
-import { useCachedAppIcons } from "../lib/cachedAppIcons";
+import { useScreenAppIcons } from "../lib/cachedAppIcons";
 import { UsageCalendar } from "./UsageCalendar";
 import { appName, duration } from "../lib/screenUsage";
 import { useStore } from "../lib/store";
@@ -75,7 +75,7 @@ function summarize(rows: ScreenRow[], start: string, period: Period) {
   let total = 0;
   let siteTotal = 0;
   for (const { date, hour, app, displayName, site, ms } of rows) {
-    if (ms <= 0) continue;
+    if (!Number.isFinite(ms) || ms <= 0) continue;
     // A domain is an attribute of a browser sample, never extra time.
     total += ms;
     if (displayName || !labels.has(app)) labels.set(app, appName(app, displayName));
@@ -132,7 +132,10 @@ function UsageChart({ period, start, summary, t, zh }: ChartProps) {
           : t(`${days.length} ${days.length === 1 ? "day" : "days"} with records`, `${days.length} 天有记录`)}</span>
       </div>
       {total === 0 ? (
-        <p className="st-empty">{t("No activity recorded for this period.", "此时段没有使用记录。")}</p>
+        <div className="st-empty">
+          <span className="st-empty-icon" aria-hidden="true"><Clock3 size={20} strokeWidth={1.75} /></span>
+          <p>{t("No activity recorded for this period.", "此时段没有使用记录。")}</p>
+        </div>
       ) : (
         <div className="st-chart" role="group" aria-label={t("Activity chart. Use arrow keys to explore.", "使用时长图。使用方向键查看各时段。")}>
           <div className="st-chart-caption">
@@ -208,7 +211,7 @@ function Ranking({ rows, labels, sites, total, t, zh, empty }: {
   const visible = useMemo(() => cloud ? rows.slice(0, cloudLimit) : filtered.slice(from, from + pageSize),
     [cloud, rows, filtered, from]);
   const keys = useMemo(() => sites ? [] : visible.map(([app]) => app), [sites, visible]);
-  const icons = useCachedAppIcons(keys);
+  const icons = useScreenAppIcons(keys);
   const showAll = () => {
     setCloud(false);
     setQuery("");
@@ -240,7 +243,14 @@ function Ranking({ rows, labels, sites, total, t, zh, empty }: {
           </label>
         )}
       </header>
-      {!visible.length ? <p className="st-empty">{rows.length ? t("No matches", "没有匹配项") : empty}</p> : cloud && labels ? (
+      {!visible.length ? (
+        <div className="st-empty">
+          <span className="st-empty-icon" aria-hidden="true">
+            {rows.length ? <Search size={20} strokeWidth={1.75} /> : <Icon size={20} strokeWidth={1.75} />}
+          </span>
+          <p>{rows.length ? t("No matches", "没有匹配项") : empty}</p>
+        </div>
+      ) : cloud && labels ? (
         <AppCloud rows={visible} labels={labels} icons={icons} count={rows.length} zh={zh} showAll={showAll} />
       ) : (
         <ol start={from + 1}>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Maximize2, Pin } from "lucide-react";
 import { AppMenu, isMenuKey, menuTarget, type AppMenuTarget } from "../components/AppMenu";
 import { appHint, appLabel, canQuit, forLists, holdOrder, orderApps, type AppMetric } from "../lib/apps";
 import { gpuApps } from "../lib/gpu";
@@ -230,12 +231,12 @@ export function PanelApp() {
               ipc.setPanelPinned(next);
             }}
           >
-            ◎
+            <Pin size={13} strokeWidth={1.9} aria-hidden="true" />
           </button>
         </Hint>
         <Hint label={t("panel.openWindow")}>
           <button className="icon-btn" aria-label={t("panel.openWindow")} onClick={() => void ipc.showWindow()}>
-            ⤢
+            <Maximize2 size={13} strokeWidth={1.9} aria-hidden="true" />
           </button>
         </Hint>
       </header>

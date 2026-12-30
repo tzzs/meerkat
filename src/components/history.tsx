@@ -478,6 +478,7 @@ function TimelineChart({
             <span className="num">{label(selected)}</span>
             {picked && <strong className="num">{format(picked.value)}</strong>}
             <button
+              type="button"
               className="timeline-pin-x"
               aria-label={t("history.clearSelection")}
               title={t("history.clearSelection")}
@@ -560,7 +561,7 @@ function MomentPanel({
       )}
       {nearby.length > 0 && (
         <>
-          <h4 className="section-title">{t("history.nearby")}</h4>
+          <h4 className="section-title mt-3">{t("history.nearby")}</h4>
           <EventList events={nearby} range={range} />
         </>
       )}
@@ -638,7 +639,7 @@ function EventList({ events, range, onPick }: { events: SystemEvent[]; range: nu
       {events.slice(0, 80).map((event, index) => (
         <div
           key={`${event.atMs}-${index}`}
-          className={`event-row ${onPick ? "clickable" : ""}`}
+          className={`event-row ${isProblem(event) ? "problem" : ""} ${onPick ? "clickable" : ""}`}
           role={onPick ? "button" : undefined}
           tabIndex={onPick ? 0 : undefined}
           onClick={() => onPick?.(event.atMs)}

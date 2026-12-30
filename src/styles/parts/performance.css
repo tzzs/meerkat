@@ -54,7 +54,10 @@
   max-height: 240px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
 }
 .perf-app {
   display: grid;
@@ -113,6 +116,11 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--sp-1);
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--sp-4);
 }
 .perf-state {
   display: inline-flex;
@@ -169,7 +177,7 @@
 .perf-error {
   margin: var(--sp-2) 0 0;
   font-size: var(--text-chip);
-  color: var(--m-danger);
+  color: var(--badge-danger);
 }
 
 .perf-strip {
@@ -200,9 +208,19 @@
   font-size: var(--text-caption);
   color: var(--text-2);
 }
+.perf-table-wrap {
+  min-width: 0;
+  overflow-x: auto;
+}
 .perf-table {
   width: 100%;
+  min-width: 520px;
   border-collapse: collapse;
+}
+.perf-report-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  box-shadow: none;
 }
 .perf-table th {
   padding: 0 var(--sp-2) 6px;

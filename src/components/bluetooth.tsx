@@ -5,7 +5,8 @@ import { visibleSections } from "../lib/sections";
 import { useStore } from "../lib/store";
 import type { BluetoothBattery, BluetoothDevice } from "../lib/types";
 import { Button } from "./ui/button";
-import { Card, Meter, Sections } from "./ui";
+import { EmptyState } from "./ui/empty-state";
+import { Card, Meter, Pill, Sections } from "./ui";
 
 /**
  * The Bluetooth tab: what is connected, and what can honestly be said about each battery.
@@ -81,39 +82,48 @@ export function BluetoothTab() {
               }
             >
               {loading || (refreshing && rows.length === 0) ? (
-                <p className="empty faint" role="status">
-                  {t("bluetooth.reading")}
-                </p>
+                <EmptyState kind="loading" title={t("bluetooth.reading")} />
               ) : rows.length === 0 ? (
-                <p className="empty faint">{t("bluetooth.empty")}</p>
+                <EmptyState kind="empty" title={t("bluetooth.empty")} />
               ) : (
                 <div className="rows">
-                  {rows.map((device, index) => (
-                    <div className="row bt-row" key={device.id || `${device.kind}:${device.name}:${index}`}>
-                      <span className="bt-kind">{device.kind === "le" ? "LE" : "BT"}</span>
-                      <div className="row-main">
-                        <span className="row-name">{device.name || t("bluetooth.classic")}</span>
-                        <span className="row-sub">
-                          {device.kind === "le" ? t("bluetooth.le") : t("bluetooth.classic")}
-                          {" · "}
-                          {/* Paired is not the same as connected, and Windows reports the two
-                              differently: a controller that is switched off still lists here. */}
-                          {device.connected ? t("bluetooth.connected") : t("bluetooth.paired")}
-                          {" · "}
-                          {batteryNote(device.battery, t)}
+                  {rows.map((device, index) => {
+                    const pct = device.battery.state === "percent" ? device.battery.percent : null;
+                    const low = pct !== null && pct < 20;
+                    const critical = pct !== null && pct <= 10;
+                    const meterColor = critical
+                      ? "var(--m-danger)"
+                      : low
+                        ? "var(--m-warn)"
+                        : "var(--m-bluetooth, var(--m-network))";
+                    return (
+                      <div className="row bt-row" key={device.id || `${device.kind}:${device.name}:${index}`}>
+                        <span className="bt-kind">{device.kind === "le" ? "LE" : "BT"}</span>
+                        <div className="row-main">
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span className="row-name">{device.name || t("bluetooth.classic")}</span>
+                            <Pill tone={device.connected ? "accent" : "faint"} className="shrink-0">
+                              {device.connected ? t("bluetooth.connected") : t("bluetooth.paired")}
+                            </Pill>
+                          </span>
+                          <span className="row-sub">
+                            {device.kind === "le" ? t("bluetooth.le") : t("bluetooth.classic")}
+                            {device.battery.state !== "percent" ? ` · ${batteryNote(device.battery, t)}` : ""}
+                          </span>
+                        </div>
+                        <div className="row-meter">
+                          {pct !== null && <Meter ratio={pct / 100} color={meterColor} />}
+                        </div>
+                        <span
+                          className="row-value num"
+                          style={low ? { color: critical ? "var(--badge-danger)" : "var(--badge-warn)" } : undefined}
+                        >
+                          {pct !== null ? `${pct}%` : "—"}
                         </span>
+                        <span />
                       </div>
-                      <div className="row-meter">
-                        {device.battery.state === "percent" && (
-                          <Meter ratio={device.battery.percent / 100} color="var(--m-bluetooth, var(--m-network))" />
-                        )}
-                      </div>
-                      <span className="row-value num">
-                        {device.battery.state === "percent" ? `${device.battery.percent}%` : "—"}
-                      </span>
-                      <span />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
               <p className="hint faint">{t("bluetooth.help")}</p>

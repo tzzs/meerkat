@@ -118,6 +118,18 @@ impl Icons {
         status
     }
 
+    /// Returns a previously cached PNG for an executable leaf name (e.g. `chrome.exe`) from
+    /// memory or the persisted disk cache, without launching shell extraction.
+    pub fn read_cached_by_name(&self, exe_name: &str) -> Option<IconPng> {
+        let memo_hit = lock(&self.0.memo).get_by_name_with_edge(exe_name);
+        let disk_edge = self.0.store.by_name_edge(exe_name).unwrap_or(0);
+        match memo_hit {
+            Some((memo_edge, png)) if memo_edge >= disk_edge => Some(png),
+            Some((_, fallback)) => self.0.store.read_by_name(exe_name).or(Some(fallback)),
+            None => self.0.store.read_by_name(exe_name),
+        }
+    }
+
     fn remember(&self, sealed: &key::IconKey, status: &IconStatus, window_offered: bool) {
         lock(&self.0.memo).remember(sealed, status, window_offered);
     }
@@ -323,5 +335,48 @@ mod tests {
             decoded.pixels().any(|pixel| pixel[3] == 0),
             "at least one cleared pixel kept its alpha through the PNG"
         );
+    }
+
+    #[test]
+    fn read_cached_by_name_prefers_larger_disk_icon_over_smaller_memo_icon() {
+        let dir = scratch("cached-edge-compare");
+        let exe = copy_cmd(&dir, "edge-check.exe");
+        // Session 1 caches a 48px icon on disk.
+        let icons1 = Icons::open(&dir);
+        let IconStatus::Ok(large) = resolve(&icons1, &exe, None, None, 48) else {
+            panic!("expected 48px icon");
+        };
+
+        // Session 2 extracts a 16px monitor icon into memo, which must not shadow the 48px disk icon.
+        let icons2 = Icons::open(&dir);
+        let IconStatus::Ok(small) = resolve(&icons2, &exe, None, None, 16) else {
+            panic!("expected 16px icon");
+        };
+        assert_ne!(large.bytes(), small.bytes());
+
+        let cached = icons2.read_cached_by_name("edge-check.exe").expect("cached icon");
+        assert_eq!(cached.bytes(), large.bytes(), "48px disk icon must win over 16px memo icon");
+    }
+
+    #[test]
+    fn read_cached_by_name_serves_closed_deleted_executable_from_disk_cache() {
+        let dir = scratch("closed-app-cache");
+        let exe = copy_cmd(&dir, "transient-app.exe");
+        let icons1 = Icons::open(&dir);
+        let IconStatus::Ok(extracted) = resolve(&icons1, &exe, None, None, 32) else {
+            panic!("expected icon");
+        };
+        // Simulate app closed and executable deleted/inaccessible on disk.
+        std::fs::remove_file(&exe).unwrap();
+
+        let icons2 = Icons::open(&dir);
+        assert_eq!(
+            resolve(&icons2, &exe, None, None, 32),
+            IconStatus::PathMissing
+        );
+        let cached = icons2
+            .read_cached_by_name("transient-app.exe")
+            .expect("disk cache by name must still serve deleted/closed app");
+        assert_eq!(cached.bytes(), extracted.bytes());
     }
 }

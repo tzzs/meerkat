@@ -21,6 +21,7 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 import { EmptyState } from "./ui/empty-state";
+import { Switch } from "./ui/switch";
 import { ToggleChip, ToggleGroup } from "./ui/toggle-group";
 import { Sheet, SheetClose, SheetContent } from "./ui/sheet";
 import { Hint } from "./ui/tooltip";
@@ -155,25 +156,31 @@ function AppHistory({ appKey }: { appKey: string }) {
         <EmptyState kind="empty" title={t("history.appHistoryEmpty")} />
       ) : (
         <>
-          <div className="stat-label mt-2">{t("metric.cpu")}</div>
-          <HistoryPlot
-            built={cpuBuilt}
-            ceiling={historyCeiling("percent", cpuBuilt.stats.peak)}
-            color="var(--m-cpu)"
-            height={44}
-            label={t("metric.cpu")}
-          />
-          <div className="stat-label mt-2">{t("metric.memory")}</div>
-          <HistoryPlot
-            built={memBuilt}
-            ceiling={historyCeiling("bytes", memBuilt.stats.peak)}
-            color="var(--m-memory)"
-            height={44}
-            label={t("metric.memory")}
-          />
-          <div className="history-scale faint mt-1">
-            <span>{formatAxisTime(fromMs, range, units.locale)}</span>
-            <span>{t("history.now")}</span>
+          <div className="mt-2.5 space-y-2.5 rounded-md border border-border bg-surface-2 p-3">
+            <div>
+              <div className="stat-label mb-1">{t("metric.cpu")}</div>
+              <HistoryPlot
+                built={cpuBuilt}
+                ceiling={historyCeiling("percent", cpuBuilt.stats.peak)}
+                color="var(--m-cpu)"
+                height={44}
+                label={t("metric.cpu")}
+              />
+            </div>
+            <div>
+              <div className="stat-label mb-1">{t("metric.memory")}</div>
+              <HistoryPlot
+                built={memBuilt}
+                ceiling={historyCeiling("bytes", memBuilt.stats.peak)}
+                color="var(--m-memory)"
+                height={44}
+                label={t("metric.memory")}
+              />
+            </div>
+            <div className="history-scale faint">
+              <span>{formatAxisTime(fromMs, range, units.locale)}</span>
+              <span>{t("history.now")}</span>
+            </div>
           </div>
           <p className="hint faint">
             {t("history.cpuTime", { value: formatDuration(cpuSeconds, units.locale, { short: true }) })} ·{" "}
@@ -259,21 +266,20 @@ function AppControls({ app, onNotice }: { app: AppInfo; onNotice: (text: string)
   return (
     <section>
       <h4 className="section-title">{t("control.title")}</h4>
-      <div className="space-y-2.5 text-[12.5px]">
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
+      <div className="space-y-3 rounded-md border border-border bg-surface-2 p-3.5 text-[12.5px]">
+        <label className="flex cursor-pointer items-start justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block font-medium text-foreground">{t("control.efficiency")}</span>
+            <span className="mt-0.5 block text-[11px] text-ink-2">{t("control.efficiencyHelp")}</span>
+          </span>
+          <Switch
             className="mt-0.5"
             checked={control.efficiency}
             disabled={busy || !app.canQuit}
-            onChange={(e) => void save({ efficiency: e.target.checked })}
+            onCheckedChange={(checked) => void save({ efficiency: checked })}
           />
-          <span>
-            {t("control.efficiency")}
-            <span className="block text-[11px] text-ink-2">{t("control.efficiencyHelp")}</span>
-          </span>
         </label>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 border-t border-border pt-2.5">
           <span className="flex-1">{t("control.priority")}</span>
           <Select
             value={control.priority ?? "auto"}
@@ -293,21 +299,20 @@ function AppControls({ app, onNotice }: { app: AppInfo; onNotice: (text: string)
             </SelectContent>
           </Select>
         </div>
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
+        <label className="flex cursor-pointer items-start justify-between gap-3 border-t border-border pt-2.5">
+          <span className="min-w-0">
+            <span className="block font-medium text-foreground">{t("control.mute")}</span>
+            <span className="mt-0.5 block text-[11px] text-ink-2">{t("control.muteHelp")}</span>
+          </span>
+          <Switch
             className="mt-0.5"
             checked={control.muteAlerts}
             disabled={busy}
-            onChange={(e) => void save({ muteAlerts: e.target.checked })}
+            onCheckedChange={(checked) => void save({ muteAlerts: checked })}
           />
-          <span>
-            {t("control.mute")}
-            <span className="block text-[11px] text-ink-2">{t("control.muteHelp")}</span>
-          </span>
         </label>
         {app.canQuit && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 border-t border-border pt-2.5">
             <span className="flex-1 text-[11px] text-ink-2">{control.paused ? t("control.pausedHelp") : t("control.pauseHelp")}</span>
             <Button variant={control.paused ? "primary" : "chip"} disabled={busy} onClick={() => void pause(!control.paused)}>
               {control.paused ? t("control.resume") : t("control.pause")}
@@ -398,7 +403,7 @@ export function AppDetailSheet() {
           </SheetClose>
         </header>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 [&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-4">
           {(running || exited) && (
           <section className="detail-figures grid grid-cols-2 gap-x-6">
             <Stat

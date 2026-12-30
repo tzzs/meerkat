@@ -3,18 +3,19 @@
 .mix-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   container-type: inline-size;
 }
 
 .mix-row {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 118px minmax(110px, 210px) 44px 28px;
+  grid-template-columns: 30px minmax(0, 1fr) 124px minmax(110px, 210px) 44px 28px;
   align-items: center;
   gap: var(--sp-2);
-  padding: 6px 4px;
-  border-radius: var(--r-sm);
+  padding: 8px 10px;
+  border-radius: var(--r-md);
   min-width: 0;
+  transition: background var(--t-fast), opacity var(--t-fast);
 }
 .mix-capture-row {
   grid-template-columns: 30px minmax(0, 1fr) auto;
@@ -25,11 +26,11 @@
 
 @container (max-width: 620px) {
   .mix-row:not(.mix-capture-row) {
-    grid-template-columns: 30px minmax(0, 1fr) 42px 28px;
+    grid-template-columns: 30px minmax(0, 1fr) 44px 28px;
   }
   .mix-row:not(.mix-capture-row) .mix-name { grid-column: 2 / -1; }
   .mix-level { grid-column: 2 / -1; }
-  .mix-level + * { grid-column-start: 2; }
+  .mix-level + * { grid-column: 2 / 3; }
   .mix-readonly { grid-column: 2 / -1; text-align: left; }
 }
 
@@ -38,14 +39,17 @@
 .mix-level [role="meter"] span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--m-network) 70%, var(--accent)));
+  transition: width 120ms linear;
 }
 
 .mix-level [role="meter"] {
-  width: 60px;
+  width: 66px;
   height: 10px;
+  border-radius: 3px;
+  overflow: hidden;
   background: var(--surface-3);
-  mask: repeating-linear-gradient(to right, black 0 4px, transparent 4px 6px);
+  mask: repeating-linear-gradient(to right, black 0 5px, transparent 5px 7px);
 }
 
 .mix-level {
@@ -77,14 +81,22 @@
   background: var(--surface-2);
   color: var(--text-2);
 }
-.mix-row.inactive {
+.mix-row.inactive .mix-icon,
+.mix-row.inactive .app-icon,
+.mix-row.inactive .mix-level [role="meter"] {
   opacity: 0.55;
+  transition: opacity var(--t-fast);
+}
+.mix-row.inactive:hover .mix-icon,
+.mix-row.inactive:hover .app-icon,
+.mix-row.inactive:hover .mix-level [role="meter"] {
+  opacity: 0.85;
 }
 /* Why Windows refused the last change, under the row it was made on. */
 .mix-error {
   grid-column: 2 / -1;
   font-size: var(--text-caption);
-  color: var(--m-danger);
+  color: var(--badge-danger);
 }
 .mix-name {
   font-size: var(--text-control);

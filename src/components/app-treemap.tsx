@@ -34,14 +34,15 @@ export function AppTreemap({ apps, valueOf, label, tone, format, caption, levelC
   // The pointer holds the layout still: a box that moves while it is being aimed at is a box
   // that gets the wrong app's detail sheet.
   const [held, setHeld] = useState<TreemapData | null>(null);
+  const safeApps = useMemo(() => (Array.isArray(apps) ? apps : []), [apps]);
   // Filtered against the live apps rather than the apps the level was opened on, so a level
   // keeps meaning the same programs while their sizes change under it.
   const scoped = useMemo(() => {
     const keys = trail[trail.length - 1]?.keys;
-    if (!keys) return apps;
+    if (!keys) return safeApps;
     const scope = new Set(keys);
-    return apps.filter((app) => scope.has(app.key));
-  }, [apps, trail]);
+    return safeApps.filter((app) => scope.has(app.key));
+  }, [safeApps, trail]);
   const live = useMemo(() => treemap(scoped, valueOf), [scoped, valueOf]);
   const map = held ?? live;
   const level = trail[trail.length - 1] ?? null;
@@ -62,11 +63,12 @@ export function AppTreemap({ apps, valueOf, label, tone, format, caption, levelC
       className="app-map-card"
       onPointerEnter={() => setHeld(live)}
       onPointerLeave={() => setHeld(null)}
+      onPointerCancel={() => setHeld(null)}
     >
       {level && (
         <div className="app-map-trail">
-          <Button variant="chip" onClick={back}>{t("treemap.back")}</Button>
-          <span className="faint">{t("treemap.other")}</span>
+          <Button variant="chip" className="border-border" onClick={back}>{t("treemap.back")}</Button>
+          <span className="text-[12px] font-medium text-ink-2">{t("treemap.other")}</span>
         </div>
       )}
       <div

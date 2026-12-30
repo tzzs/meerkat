@@ -112,7 +112,7 @@ export function SettingsPages({ page, setPage }: { page: Page; setPage: (p: Page
         {page === "general" && <General settings={settings} save={save} />}
         {page === "layout" && <Layout settings={settings} save={save} />}
         {page === "about" && <About />}
-        <button className="reset" onClick={() => setConfirmReset(true)}>
+        <button type="button" className="reset" onClick={() => setConfirmReset(true)}>
           {t("action.reset")}
         </button>
       </div>
@@ -264,89 +264,95 @@ function General({ settings, save }: { settings: Settings; save: (s: Settings) =
 
   return (
     <div className="settings-group">
-      <h4 className="section-title">{t("settings.units")}</h4>
-      <Row label={t("settings.temperatureUnit")} hint={sample?.temperature.hottest ? formatTemp(sample.temperature.hottest, { ...units, temperature: settings.temperatureUnit }) : undefined}>
-        {select(settings.temperatureUnit, [["celsius", "°C"], ["fahrenheit", "°F"]], (v) => set("temperatureUnit", v))}
-      </Row>
-      <Row
-        label={t("settings.networkUnit")}
-        hint={sample ? formatRate(sample.network.downloadBytesPerSecond, { ...units, network: settings.networkUnit }, "network") : undefined}
-      >
-        {select(settings.networkUnit, [["bytes", t("settings.bytes")], ["bits", t("settings.bits")]], (v) => set("networkUnit", v))}
-      </Row>
-      <Row
-        label={t("settings.storageUnit")}
-        hint={sample ? formatBytes(sample.memory.inUseBytes, { ...units, storage: settings.storageUnit }) : undefined}
-      >
-        {select(settings.storageUnit, [["decimal", t("settings.decimal")], ["binary", t("settings.binary")]], (v) => set("storageUnit", v))}
-      </Row>
-      <Row label={t("settings.cpuScale")}>
-        {select(
-          settings.cpuScale,
-          [
-            ["perMachine", t("settings.cpuPerMachine")],
-            ["perCore", t("settings.cpuPerCore")],
-          ],
-          (v) => set("cpuScale", v),
-        )}
-      </Row>
+      <section className="settings-card">
+        <h4 className="section-title">{t("settings.units")}</h4>
+        <Row label={t("settings.temperatureUnit")} hint={sample?.temperature.hottest ? formatTemp(sample.temperature.hottest, { ...units, temperature: settings.temperatureUnit }) : undefined}>
+          {select(settings.temperatureUnit, [["celsius", "°C"], ["fahrenheit", "°F"]], (v) => set("temperatureUnit", v))}
+        </Row>
+        <Row
+          label={t("settings.networkUnit")}
+          hint={sample ? formatRate(sample.network.downloadBytesPerSecond, { ...units, network: settings.networkUnit }, "network") : undefined}
+        >
+          {select(settings.networkUnit, [["bytes", t("settings.bytes")], ["bits", t("settings.bits")]], (v) => set("networkUnit", v))}
+        </Row>
+        <Row
+          label={t("settings.storageUnit")}
+          hint={sample ? formatBytes(sample.memory.inUseBytes, { ...units, storage: settings.storageUnit }) : undefined}
+        >
+          {select(settings.storageUnit, [["decimal", t("settings.decimal")], ["binary", t("settings.binary")]], (v) => set("storageUnit", v))}
+        </Row>
+        <Row label={t("settings.cpuScale")}>
+          {select(
+            settings.cpuScale,
+            [
+              ["perMachine", t("settings.cpuPerMachine")],
+              ["perCore", t("settings.cpuPerCore")],
+            ],
+            (v) => set("cpuScale", v),
+          )}
+        </Row>
+      </section>
 
-      <h4 className="section-title">{t("app.name")}</h4>
-      <Row label={t("settings.language")}>
-        {select(
-          settings.language,
-          [
-            ["auto", t("settings.languageAuto")],
-            ["en", "English"],
-            ["zhHans", "简体中文"],
-          ],
-          (v) => set("language", v),
-        )}
-      </Row>
-      <Row label={t("settings.theme")}>
-        {select(
-          settings.theme,
-          [
-            ["auto", t("settings.themeAuto")],
-            ["light", t("settings.themeLight")],
-            ["dark", t("settings.themeDark")],
-          ],
-          (v) => set("theme", v),
-        )}
-      </Row>
-      <Row label="LibreHardwareMonitor" hint={t("temperature.libreHelp")}>
-        {toggle(settings.libreHardwareMonitor, (v) => set("libreHardwareMonitor", v))}
-      </Row>
-      <Row label={t("settings.showSystemApps")}>{toggle(settings.showSystemAppsInLists, (v) => set("showSystemAppsInLists", v))}</Row>
-      <Row label={t("settings.openWindowOn")}>
-        {select(openWindowValue, openWindowOptions, (v) => set("openWindowOn", v))}
-      </Row>
-      <Row label={t("settings.startAtLogin")}>{toggle(settings.startAtLogin, (v) => set("startAtLogin", v))}</Row>
-      <Row label={t("settings.showInTaskbar")}>{toggle(settings.showInTaskbar, (v) => set("showInTaskbar", v))}</Row>
-      <Row label={t("settings.keepAwake")} hint={t("settings.keepAwakeHelp")}>
-        {toggle(settings.keepAwake, (v) => set("keepAwake", v))}
-      </Row>
+      <section className="settings-card">
+        <h4 className="section-title">{t("app.name")}</h4>
+        <Row label={t("settings.language")}>
+          {select(
+            settings.language,
+            [
+              ["auto", t("settings.languageAuto")],
+              ["en", "English"],
+              ["zhHans", "简体中文"],
+            ],
+            (v) => set("language", v),
+          )}
+        </Row>
+        <Row label={t("settings.theme")}>
+          {select(
+            settings.theme,
+            [
+              ["auto", t("settings.themeAuto")],
+              ["light", t("settings.themeLight")],
+              ["dark", t("settings.themeDark")],
+            ],
+            (v) => set("theme", v),
+          )}
+        </Row>
+        <Row label="LibreHardwareMonitor" hint={t("temperature.libreHelp")}>
+          {toggle(settings.libreHardwareMonitor, (v) => set("libreHardwareMonitor", v))}
+        </Row>
+        <Row label={t("settings.showSystemApps")}>{toggle(settings.showSystemAppsInLists, (v) => set("showSystemAppsInLists", v))}</Row>
+        <Row label={t("settings.openWindowOn")}>
+          {select(openWindowValue, openWindowOptions, (v) => set("openWindowOn", v))}
+        </Row>
+        <Row label={t("settings.startAtLogin")}>{toggle(settings.startAtLogin, (v) => set("startAtLogin", v))}</Row>
+        <Row label={t("settings.showInTaskbar")}>{toggle(settings.showInTaskbar, (v) => set("showInTaskbar", v))}</Row>
+        <Row label={t("settings.keepAwake")} hint={t("settings.keepAwakeHelp")}>
+          {toggle(settings.keepAwake, (v) => set("keepAwake", v))}
+        </Row>
+      </section>
 
-      <h4 className="section-title">{t("settings.alerts")}</h4>
-      <Row label={t("settings.alertsEnabled")}>
-        {toggle(settings.alerts.enabled, (v) => save({ ...settings, alerts: { ...settings.alerts, enabled: v } }))}
-      </Row>
-      {/* The threshold is a share of the whole machine, which on a twenty-thread chip is five
-          threads; the hint says so, because "25%" alone reads as a quarter of one core. */}
-      <Row
-        label={t("settings.alertCpuMachine")}
-        hint={
-          cores === null || logicalCores === null
-            ? undefined
-            : t("settings.alertCpuCores", { cores: formatCores(cores, units.locale), total: logicalCores })
-        }
-      >
-        {alertBox("cpuPercent")}
-      </Row>
-      <Row label={t("settings.alertMemoryWindow")}>{alertBox("memoryGrowBytes")}</Row>
-      <Row label={t("settings.alertDisk")}>{alertBox("diskBytesPerSecond")}</Row>
-      <Row label={t("settings.alertNetwork")}>{alertBox("networkBytesPerSecond")}</Row>
-      <Row label={t("settings.alertSustained")}>{alertBox("sustainedSeconds")}</Row>
+      <section className="settings-card">
+        <h4 className="section-title">{t("settings.alerts")}</h4>
+        <Row label={t("settings.alertsEnabled")}>
+          {toggle(settings.alerts.enabled, (v) => save({ ...settings, alerts: { ...settings.alerts, enabled: v } }))}
+        </Row>
+        {/* The threshold is a share of the whole machine, which on a twenty-thread chip is five
+            threads; the hint says so, because "25%" alone reads as a quarter of one core. */}
+        <Row
+          label={t("settings.alertCpuMachine")}
+          hint={
+            cores === null || logicalCores === null
+              ? undefined
+              : t("settings.alertCpuCores", { cores: formatCores(cores, units.locale), total: logicalCores })
+          }
+        >
+          {alertBox("cpuPercent")}
+        </Row>
+        <Row label={t("settings.alertMemoryWindow")}>{alertBox("memoryGrowBytes")}</Row>
+        <Row label={t("settings.alertDisk")}>{alertBox("diskBytesPerSecond")}</Row>
+        <Row label={t("settings.alertNetwork")}>{alertBox("networkBytesPerSecond")}</Row>
+        <Row label={t("settings.alertSustained")}>{alertBox("sustainedSeconds")}</Row>
+      </section>
 
       <RulesList />
       <McpSection />
@@ -525,187 +531,193 @@ function Layout({ settings, save }: { settings: Settings; save: (s: Settings) =>
 
   return (
     <div className="settings-group">
-      <h4 className="section-title">{t("settings.tray")}</h4>
-      <p className="hint faint">{t("settings.trayHelp")}</p>
-      {settings.tray.map((readout, index) => (
-        <div className="tray-row" key={readout.id}>
-          <input
-            type="checkbox"
-            checked={readout.enabled}
-            aria-label={t(TRAY_METRICS[readout.metric])}
-            onChange={(e) =>
-              updateTray(settings.tray.map((r) => (r.id === readout.id ? { ...r, enabled: e.target.checked } : r)))
-            }
-          />
-          <span className="tray-name">{t(TRAY_METRICS[readout.metric])}</span>
-          {select(
-            readout.style,
-            [
-              ["value", t("settings.styleValue")],
-              ["graph", t("settings.styleGraph")],
-              ["both", t("settings.styleBoth")],
-            ] as [TrayStyle, string][],
-            (v) => updateTray(settings.tray.map((r) => (r.id === readout.id ? { ...r, style: v } : r))),
-            {
-              className: "min-w-0 rounded-xs px-1.5 py-[3px] text-[11.5px]",
-              label: t(TRAY_METRICS[readout.metric]),
-            },
-          )}
-          <label className="inline-check">
+      <section className="settings-card">
+        <h4 className="section-title">{t("settings.tray")}</h4>
+        <p className="hint faint">{t("settings.trayHelp")}</p>
+        {settings.tray.map((readout, index) => (
+          <div className="tray-row" key={readout.id}>
             <input
               type="checkbox"
-              checked={readout.showCaption}
+              checked={readout.enabled}
+              aria-label={t(TRAY_METRICS[readout.metric])}
               onChange={(e) =>
-                updateTray(settings.tray.map((r) => (r.id === readout.id ? { ...r, showCaption: e.target.checked } : r)))
+                updateTray(settings.tray.map((r) => (r.id === readout.id ? { ...r, enabled: e.target.checked } : r)))
               }
             />
-            {t("settings.showCaption")}
-          </label>
-          {readout.metric === "memory" && (
+            <span className="tray-name">{t(TRAY_METRICS[readout.metric])}</span>
+            {select(
+              readout.style,
+              [
+                ["value", t("settings.styleValue")],
+                ["graph", t("settings.styleGraph")],
+                ["both", t("settings.styleBoth")],
+              ] as [TrayStyle, string][],
+              (v) => updateTray(settings.tray.map((r) => (r.id === readout.id ? { ...r, style: v } : r))),
+              {
+                className: "min-w-0 rounded-xs px-1.5 py-[3px] text-[11.5px]",
+                label: t(TRAY_METRICS[readout.metric]),
+              },
+            )}
             <label className="inline-check">
               <input
                 type="checkbox"
-                checked={readout.invert}
+                checked={readout.showCaption}
                 onChange={(e) =>
-                  updateTray(settings.tray.map((r) => (r.id === readout.id ? { ...r, invert: e.target.checked } : r)))
+                  updateTray(settings.tray.map((r) => (r.id === readout.id ? { ...r, showCaption: e.target.checked } : r)))
                 }
               />
-              {t("label.available")}
+              {t("settings.showCaption")}
             </label>
-          )}
-          <span className="tray-preview num">{preview(readout, snapshot, units)}</span>
-          <span className="spacer" />
-          <button disabled={index === 0} onClick={() => move(index, -1)} aria-label={t("settings.moveUp")}>
-            ↑
-          </button>
-          <button
-            disabled={index === settings.tray.length - 1}
-            onClick={() => move(index, 1)}
-            aria-label={t("settings.moveDown")}
-          >
-            ↓
-          </button>
-          <button
-            onClick={() => updateTray(settings.tray.filter((r) => r.id !== readout.id))}
-            aria-label={t("settings.removeReadout", { name: t(TRAY_METRICS[readout.metric]) })}
-          >
-            ×
-          </button>
-        </div>
-      ))}
-      <div className="add-row">
-        <span>{t("settings.addReadout")}</span>
-        {METRIC_ORDER.filter((m) => !usedMetrics.has(m) && (m !== "battery" || snapshot?.battery.hasBattery)).map((metric) => (
-          <Button key={metric} variant="chip" onClick={() => addReadout(metric)}>
-            {t(TRAY_METRICS[metric])}
-          </Button>
+            {readout.metric === "memory" && (
+              <label className="inline-check">
+                <input
+                  type="checkbox"
+                  checked={readout.invert}
+                  onChange={(e) =>
+                    updateTray(settings.tray.map((r) => (r.id === readout.id ? { ...r, invert: e.target.checked } : r)))
+                  }
+                />
+                {t("label.available")}
+              </label>
+            )}
+            <span className="tray-preview num">{preview(readout, snapshot, units)}</span>
+            <span className="spacer" />
+            <button disabled={index === 0} onClick={() => move(index, -1)} aria-label={t("settings.moveUp")}>
+              ↑
+            </button>
+            <button
+              disabled={index === settings.tray.length - 1}
+              onClick={() => move(index, 1)}
+              aria-label={t("settings.moveDown")}
+            >
+              ↓
+            </button>
+            <button
+              onClick={() => updateTray(settings.tray.filter((r) => r.id !== readout.id))}
+              aria-label={t("settings.removeReadout", { name: t(TRAY_METRICS[readout.metric]) })}
+            >
+              ×
+            </button>
+          </div>
         ))}
-      </div>
+        <div className="add-row">
+          <span>{t("settings.addReadout")}</span>
+          {METRIC_ORDER.filter((m) => !usedMetrics.has(m) && (m !== "battery" || snapshot?.battery.hasBattery)).map((metric) => (
+            <Button key={metric} variant="chip" onClick={() => addReadout(metric)}>
+              {t(TRAY_METRICS[metric])}
+            </Button>
+          ))}
+        </div>
+      </section>
 
-      <h4 className="section-title">{t("settings.panel")}</h4>
-      <Row label={t("settings.panelLayout")}>
-        {select(
-          settings.panel.layout,
-          [
-            ["tiles", t("settings.panelTiles")],
-            ["list", t("settings.panelList")],
-          ],
-          (v) => save({ ...settings, panel: { ...settings.panel, layout: v } }),
-        )}
-      </Row>
-      {/* One group, so the chip that shows a tile still names it to a screen reader as part of
-          "Tiles shown in the panel"; the arrows beside each chip set the order the panel draws. */}
-      <ToggleGroup
-        type="multiple"
-        className="mb-[var(--sp-3)] flex-col items-stretch gap-0"
-        value={metricTiles.filter((tile) => tile.visible).map((tile) => tile.id)}
-        onValueChange={(next) =>
-          saveTiles(tiles.map((tile) => (isMetricKind(tile.id) ? { ...tile, visible: next.includes(tile.id) } : tile)))
-        }
-        aria-label={t("settings.visibleTiles")}
-      >
-        {metricTiles.map((tile, index) => {
-          const name = t(TRAY_METRICS[tile.id as MetricKind]);
+      <section className="settings-card">
+        <h4 className="section-title">{t("settings.panel")}</h4>
+        <Row label={t("settings.panelLayout")}>
+          {select(
+            settings.panel.layout,
+            [
+              ["tiles", t("settings.panelTiles")],
+              ["list", t("settings.panelList")],
+            ],
+            (v) => save({ ...settings, panel: { ...settings.panel, layout: v } }),
+          )}
+        </Row>
+        {/* One group, so the chip that shows a tile still names it to a screen reader as part of
+            "Tiles shown in the panel"; the arrows beside each chip set the order the panel draws. */}
+        <ToggleGroup
+          type="multiple"
+          className="mt-2 flex-col items-stretch gap-0"
+          value={metricTiles.filter((tile) => tile.visible).map((tile) => tile.id)}
+          onValueChange={(next) =>
+            saveTiles(tiles.map((tile) => (isMetricKind(tile.id) ? { ...tile, visible: next.includes(tile.id) } : tile)))
+          }
+          aria-label={t("settings.visibleTiles")}
+        >
+          {metricTiles.map((tile, index) => {
+            const name = t(TRAY_METRICS[tile.id as MetricKind]);
+            return (
+              <div className="tray-row" key={tile.id}>
+                <ToggleChip value={tile.id}>{name}</ToggleChip>
+                <span className="spacer" />
+                <button
+                  disabled={index === 0}
+                  onClick={() => moveTile(tile.id, -1)}
+                  aria-label={`${t("settings.moveUp")}: ${name}`}
+                >
+                  ↑
+                </button>
+                <button
+                  disabled={index === metricTiles.length - 1}
+                  onClick={() => moveTile(tile.id, 1)}
+                  aria-label={`${t("settings.moveDown")}: ${name}`}
+                >
+                  ↓
+                </button>
+              </div>
+            );
+          })}
+        </ToggleGroup>
+      </section>
+
+      <section className="settings-card">
+        <h4 className="section-title">{t("settings.windowTabs")}</h4>
+        {[...monitors, ...toolPages].map((tab, index) => {
+          // The power tab is not a choice on hardware that has nothing to put in it.
+          const mode = powerTabMode(snapshot);
+          const offHardware = tab.id === "battery" && mode === "hidden";
+          const label = tab.id === "battery" && mode === "thermal" ? "temperature.title" : TAB_LABEL[tab.id];
+          const name = t(label);
+          const sections = effectiveSections(tab, tab.id);
+          const open = openTab === tab.id;
           return (
-            <div className="tray-row" key={tile.id}>
-              <ToggleChip value={tile.id}>{name}</ToggleChip>
-              <span className="spacer" />
-              <button
-                disabled={index === 0}
-                onClick={() => moveTile(tile.id, -1)}
-                aria-label={`${t("settings.moveUp")}: ${name}`}
-              >
-                ↑
-              </button>
-              <button
-                disabled={index === metricTiles.length - 1}
-                onClick={() => moveTile(tile.id, 1)}
-                aria-label={`${t("settings.moveDown")}: ${name}`}
-              >
-                ↓
-              </button>
+            <div className="tab-config" key={tab.id}>
+              {index === monitors.length && <h4 className="section-title">{t("settings.toolSections")}</h4>}
+              <div className="tray-row">
+                {isMonitor(tab.id) && <input
+                  type="checkbox"
+                  checked={tab.visible}
+                  disabled={offHardware}
+                  aria-label={name}
+                  onChange={(e) =>
+                    saveTabs(settings.window.tabs.map((x) => (x.id === tab.id ? { ...x, visible: e.target.checked } : x)))
+                  }
+                />}
+                <span className="tray-name">{name}</span>
+                {offHardware && <span className="faint">{t("settings.noPowerHardware")}</span>}
+                <span className="spacer" />
+                {sections.length > 0 && (
+                  <button
+                    className="tray-expand"
+                    aria-expanded={open}
+                    onClick={() => setOpenTab(open ? null : tab.id)}
+                  >
+                    {t("settings.sections")} {open ? "▴" : "▾"}
+                  </button>
+                )}
+                {isMonitor(tab.id) && (
+                  <>
+                    <button
+                      disabled={index === 0}
+                      onClick={() => moveTab(tab.id, -1)}
+                      aria-label={`${t("settings.moveUp")}: ${name}`}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      disabled={index === monitors.length - 1}
+                      onClick={() => moveTab(tab.id, 1)}
+                      aria-label={`${t("settings.moveDown")}: ${name}`}
+                    >
+                      ↓
+                    </button>
+                  </>
+                )}
+              </div>
+              {open && sectionList(tab, sections)}
             </div>
           );
         })}
-      </ToggleGroup>
-
-      <h4 className="section-title">{t("settings.windowTabs")}</h4>
-      {[...monitors, ...toolPages].map((tab, index) => {
-        // The power tab is not a choice on hardware that has nothing to put in it.
-        const mode = powerTabMode(snapshot);
-        const offHardware = tab.id === "battery" && mode === "hidden";
-        const label = tab.id === "battery" && mode === "thermal" ? "temperature.title" : TAB_LABEL[tab.id];
-        const name = t(label);
-        const sections = effectiveSections(tab, tab.id);
-        const open = openTab === tab.id;
-        return (
-          <div className="tab-config" key={tab.id}>
-            {index === monitors.length && <h4 className="section-title">{t("settings.toolSections")}</h4>}
-            <div className="tray-row">
-              {isMonitor(tab.id) && <input
-                type="checkbox"
-                checked={tab.visible}
-                disabled={offHardware}
-                aria-label={name}
-                onChange={(e) =>
-                  saveTabs(settings.window.tabs.map((x) => (x.id === tab.id ? { ...x, visible: e.target.checked } : x)))
-                }
-              />}
-              <span className="tray-name">{name}</span>
-              {offHardware && <span className="faint">{t("settings.noPowerHardware")}</span>}
-              <span className="spacer" />
-              {sections.length > 0 && (
-                <button
-                  className="tray-expand"
-                  aria-expanded={open}
-                  onClick={() => setOpenTab(open ? null : tab.id)}
-                >
-                  {t("settings.sections")} {open ? "▴" : "▾"}
-                </button>
-              )}
-              {isMonitor(tab.id) && (
-                <>
-                  <button
-                    disabled={index === 0}
-                    onClick={() => moveTab(tab.id, -1)}
-                    aria-label={`${t("settings.moveUp")}: ${name}`}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    disabled={index === monitors.length - 1}
-                    onClick={() => moveTab(tab.id, 1)}
-                    aria-label={`${t("settings.moveDown")}: ${name}`}
-                  >
-                    ↓
-                  </button>
-                </>
-              )}
-            </div>
-            {open && sectionList(tab, sections)}
-          </div>
-        );
-      })}
+      </section>
     </div>
   );
 }
@@ -750,33 +762,41 @@ function About() {
 
   return (
     <div className="settings-group">
-      <Row label={t("settings.aboutVersion")}>
-        <span className="num">{version}</span>
-      </Row>
-      <Row label={t("settings.aboutSampler")}>
-        <span className="num">{snapshot ? `${(snapshot.samplerCostMicroseconds / 1000).toFixed(1)} ms` : "—"}</span>
-      </Row>
-      <Row label={t("settings.privacy")} />
-      <Button
-        variant="primary"
-        onClick={async () => {
-          const report = await ipc.copyReport();
-          await navigator.clipboard.writeText(report).catch(() => undefined);
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 2000);
-        }}
-      >
-        {copied ? t("action.done") : t("settings.aboutCopyReport")}
-      </Button>
-      <p className="hint faint">{t("settings.aboutReportHelp")}</p>
+      <section className="settings-card">
+        <h4 className="section-title">{t("settings.about")}</h4>
+        <Row label={t("settings.aboutVersion")}>
+          <span className="num">{version}</span>
+        </Row>
+        <Row label={t("settings.aboutSampler")}>
+          <span className="num">{snapshot ? `${(snapshot.samplerCostMicroseconds / 1000).toFixed(1)} ms` : "—"}</span>
+        </Row>
+        <Row label={t("settings.privacy")} />
+        <Button
+          variant="primary"
+          className="mt-2"
+          onClick={async () => {
+            const report = await ipc.copyReport();
+            await navigator.clipboard.writeText(report).catch(() => undefined);
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 2000);
+          }}
+        >
+          {copied ? t("action.done") : t("settings.aboutCopyReport")}
+        </Button>
+        <p className="hint faint">{t("settings.aboutReportHelp")}</p>
+      </section>
 
-      <ShareCardButton />
+      <section className="settings-card">
+        <ShareCardButton />
+      </section>
 
-      {/* Closing the window only hides it, so without this the way out was the tray menu. */}
-      <Button variant="danger" className="mt-[var(--sp-4)] self-start" onClick={() => setConfirmQuit(true)}>
-        {t("action.quit")}
-      </Button>
-      <p className="hint faint">{t("settings.quitHelp")}</p>
+      <section className="settings-card">
+        {/* Closing the window only hides it, so without this the way out was the tray menu. */}
+        <Button variant="danger" className="self-start" onClick={() => setConfirmQuit(true)}>
+          {t("action.quit")}
+        </Button>
+        <p className="hint faint">{t("settings.quitHelp")}</p>
+      </section>
       <Confirm
         open={confirmQuit}
         onClose={() => setConfirmQuit(false)}
@@ -800,21 +820,23 @@ function McpSection() {
   const [copied, setCopied] = useState(false);
   useEffect(() => void ipc.mcpCommand().then(setCommand), []);
   return (
-    <>
+    <section className="settings-card">
       <h4 className="section-title">{t("settings.mcp")}</h4>
       <Row label={t("settings.mcpEnabled")}>
-        <input
-          type="checkbox"
+        <Switch
           checked={settings.mcpEnabled}
-          onChange={(e) => save({ ...settings, mcpEnabled: e.target.checked })}
+          onCheckedChange={(checked) => save({ ...settings, mcpEnabled: checked })}
         />
       </Row>
       <p className="hint faint">{t("settings.mcpHelp")}</p>
       {settings.mcpEnabled && command && (
-        <div className="flex items-center gap-2">
-          <code className="min-w-0 flex-1 truncate rounded-sm bg-surface-2 px-2 py-1 font-num text-[11px]">{command}</code>
+        <div className="mt-2 flex items-center gap-2">
+          <code className="min-w-0 flex-1 truncate rounded-sm border border-border bg-surface-2 px-2 py-1 font-num text-[11px]">
+            {command}
+          </code>
           <Button
             variant="chip"
+            className="border-input"
             onClick={() =>
               void navigator.clipboard?.writeText(command).then(() => {
                 setCopied(true);
@@ -826,7 +848,7 @@ function McpSection() {
           </Button>
         </div>
       )}
-    </>
+    </section>
   );
 }
 
@@ -848,7 +870,7 @@ function RulesList() {
       .filter(Boolean)
       .join(" · ");
   return (
-    <>
+    <section className="settings-card">
       <h4 className="section-title">{t("settings.rules")}</h4>
       {rules.length === 0 ? (
         <p className="hint faint">{t("settings.rulesEmpty")}</p>
@@ -870,6 +892,6 @@ function RulesList() {
           </div>
         ))
       )}
-    </>
+    </section>
   );
 }

@@ -49,6 +49,8 @@ pub struct AppState {
     pub panel_visible: AtomicBool,
     pub interface_visible: AtomicBool,
     pub panel_pinned: AtomicBool,
+    pub main_thread_id: std::thread::ThreadId,
+    pub window_lifecycle: Mutex<menu::WindowLifecycle>,
     /// What the panel was last opened against (the icon and the work area around it), so a
     /// resize while it is open can keep the edge beside the icon attached.
     pub panel_anchor: Mutex<Option<PanelAnchor>>,
@@ -113,25 +115,57 @@ pub fn is_on_screen(shown: bool, minimised: bool) -> bool {
     shown && !minimised
 }
 
+pub fn compute_visibility(
+    main_on_screen: bool,
+    panel_on_screen: bool,
+    main_closing: bool,
+    panel_closing: bool,
+    destroyed_label: Option<&str>,
+) -> OnScreen {
+    OnScreen {
+        main: main_on_screen && !main_closing && destroyed_label != Some("main"),
+        panel: panel_on_screen && !panel_closing && destroyed_label != Some("panel"),
+    }
+}
+
 /// The sampler only pushes full snapshots while something is on screen, so every path that shows,
 /// hides, minimises or restores a window has to run this. It also says "window-shown" to the main
 /// window the moment it comes back, wherever that came from (the tray, a second launch, the
 /// taskbar button): the frontend refetches the snapshot and settings, which it could not have been
 /// kept current on while nothing was sent.
 pub fn refresh_visibility(app: &AppHandle) {
+    refresh_visibility_except(app, None);
+}
+
+/// Like [`refresh_visibility`], while immediately clearing `destroyed_label`'s visibility flag
+/// inside `WindowEvent::Destroyed` without waiting for `get_webview_window` to drop the handle.
+pub fn refresh_visibility_except(app: &AppHandle, destroyed_label: Option<&str>) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let look = |label: &str| {
+    let (main_closing, panel_closing) = {
+        let lifecycle = state.window_lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+        (lifecycle.main.closing, lifecycle.panel.closing)
+    };
+    let look = |label: &str, skip: bool| {
+        if skip {
+            return false;
+        }
         app.get_webview_window(label).is_some_and(|window| {
             is_on_screen(window.is_visible().unwrap_or(false), window.is_minimized().unwrap_or(false))
         })
     };
-    let (main, panel) = (look("main"), look("panel"));
-    let main_was = state.main_visible.swap(main, Ordering::Relaxed);
-    state.panel_visible.store(panel, Ordering::Relaxed);
-    state.interface_visible.store(main || panel, Ordering::Relaxed);
-    if main && !main_was {
+    let next = compute_visibility(
+        look("main", main_closing || destroyed_label == Some("main")),
+        look("panel", panel_closing || destroyed_label == Some("panel")),
+        main_closing,
+        panel_closing,
+        destroyed_label,
+    );
+    let main_was = state.main_visible.swap(next.main, Ordering::Relaxed);
+    state.panel_visible.store(next.panel, Ordering::Relaxed);
+    state.interface_visible.store(next.main || next.panel, Ordering::Relaxed);
+    if next.main && !main_was {
         let _ = app.emit_to("main", "window-shown", ());
     }
 }
@@ -329,12 +363,9 @@ pub fn quit_meerkat(app: AppHandle) {
     app.exit(0);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn hide_panel(app: AppHandle) {
-    if let Some(panel) = app.get_webview_window("panel") {
-        let _ = panel.hide();
-    }
-    refresh_visibility(&app);
+    menu::close_panel(&app);
 }
 
 /// "Keep open" stops the panel from closing when it loses focus.
@@ -343,7 +374,7 @@ pub fn set_panel_pinned(state: State<'_, AppState>, pinned: bool) {
     state.panel_pinned.store(pinned, Ordering::Relaxed);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn show_window(app: AppHandle, destination: Option<String>) {
     menu::show_main(&app, destination.as_deref());
 }
@@ -467,7 +498,113 @@ pub async fn app_icon(
     }
 }
 
-#[derive(serde::Serialize)]
+fn leaf_name_matches(path: &str, needle_lower: &str) -> bool {
+    path.trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|leaf| leaf.eq_ignore_ascii_case(needle_lower))
+}
+
+fn normalize_icon_name(app_name: &str) -> Option<String> {
+    let trimmed = app_name.trim();
+    if trimmed.is_empty() || trimmed.contains(['\\', '/', ':']) || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    Some(trimmed.to_lowercase())
+}
+
+fn resolve_icon_target(
+    snapshot: Option<&Snapshot>,
+    processes: &[crate::metrics::grouping::ProcSample],
+    app_history: &Mutex<crate::apphistory::AppHistory>,
+    lower: &str,
+) -> Option<(String, Option<u32>, Option<isize>)> {
+    // 1. Live snapshot apps (exact exe leaf match, or case-insensitive display name match).
+    let live_target = snapshot.and_then(|snap| {
+        let matched = snap
+            .apps
+            .iter()
+            .find(|a| !a.exe_path.is_empty() && leaf_name_matches(&a.exe_path, lower))
+            .or_else(|| {
+                snap.apps
+                    .iter()
+                    .find(|a| !a.exe_path.is_empty() && a.name.eq_ignore_ascii_case(lower))
+            })?;
+        let hwnd = matched
+            .windows
+            .iter()
+            .find(|w| w.visible && w.hwnd != 0)
+            .map(|w| w.hwnd as isize);
+        Some((matched.exe_path.clone(), Some(matched.main_pid), hwnd))
+    });
+
+    // 2. Live process list fallback (covers helper executables grouped under another app).
+    let live_target = live_target.or_else(|| {
+        processes
+            .iter()
+            .find(|p| !p.exe.is_empty() && leaf_name_matches(&p.exe, lower))
+            .map(|p| (p.exe.clone(), Some(p.pid), None))
+    });
+
+    // 3. Historical apps.db path fallback (covers apps closed earlier today/this week).
+    live_target.or_else(|| {
+        let history = app_history.lock().unwrap_or_else(|p| p.into_inner());
+        history.exe_path_for_name(lower).map(|exe| (exe, None, None))
+    })
+}
+
+fn resolve_icon_by_name_blocking(
+    icons: &crate::icons::Icons,
+    target: Option<(String, Option<u32>, Option<isize>)>,
+    lower: &str,
+    size: i32,
+) -> crate::icons::IconStatus {
+    if let Some((exe, pid, hwnd)) = target {
+        let status = icons.resolve(crate::icons::IconAsk::new(PathBuf::from(exe), pid, hwnd, size));
+        if matches!(status, crate::icons::IconStatus::Ok(_)) {
+            return status;
+        }
+    }
+    if let Some(png) = icons.read_cached_by_name(lower) {
+        return crate::icons::IconStatus::Ok(png);
+    }
+    crate::icons::IconStatus::PathMissing
+}
+
+/// Looks up an app icon by executable leaf filename (used by Screen Time, which stores only
+/// executable names rather than full paths): checks live running apps, live processes, recent
+/// app history on disk, and finally the persisted `<data_dir>/app-icons` cache.
+#[tauri::command(async)]
+pub async fn app_icon_by_name(
+    state: State<'_, AppState>,
+    app_name: String,
+    size: i32,
+) -> Result<AppIconReply, String> {
+    let Some(lower) = normalize_icon_name(&app_name) else {
+        return Ok(AppIconReply::Unsupported);
+    };
+
+    let target = {
+        let guard = state.latest.read().unwrap_or_else(|p| p.into_inner());
+        let procs = state.processes.read().unwrap_or_else(|p| p.into_inner()).clone();
+        resolve_icon_target(guard.as_ref(), &procs, &state.app_history, &lower)
+    };
+
+    let icons = state.icons.clone();
+    match tauri::async_runtime::spawn_blocking(move || {
+        resolve_icon_by_name_blocking(&icons, target, &lower, size)
+    })
+    .await
+    {
+        Ok(status) => Ok(app_icon_reply(status)),
+        Err(error) => {
+            crate::diag::warn(format!("icon by name task failed: {error}"));
+            Ok(AppIconReply::Unsupported)
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum AppIconReply {
     Ok {
@@ -572,6 +709,178 @@ mod tests {
         assert!(!is_on_screen(true, true), "visible to Windows, but nobody is looking at it");
         assert!(!is_on_screen(false, false));
         assert!(!is_on_screen(false, true));
+    }
+
+    #[test]
+    fn closing_and_destroyed_windows_immediately_clear_visibility() {
+        assert_eq!(
+            compute_visibility(true, true, false, false, None),
+            OnScreen { main: true, panel: true }
+        );
+        assert_eq!(
+            compute_visibility(true, true, true, false, None),
+            OnScreen { main: false, panel: true },
+            "closing main must immediately drop main visibility"
+        );
+        assert_eq!(
+            compute_visibility(true, true, false, false, Some("panel")),
+            OnScreen { main: true, panel: false },
+            "Destroyed event must clear panel visibility even before handle removal"
+        );
+        assert_eq!(
+            compute_visibility(true, false, false, false, Some("main")),
+            OnScreen { main: false, panel: false }
+        );
+    }
+
+    #[test]
+    fn normalize_icon_name_rejects_paths_drives_and_control_chars() {
+        assert_eq!(normalize_icon_name("  Chrome.EXE "), Some("chrome.exe".into()));
+        assert_eq!(normalize_icon_name(""), None);
+        assert_eq!(normalize_icon_name("   "), None);
+        assert_eq!(normalize_icon_name(r"a\b.exe"), None);
+        assert_eq!(normalize_icon_name("a/b.exe"), None);
+        assert_eq!(normalize_icon_name("C:app.exe"), None);
+        assert_eq!(normalize_icon_name("app\0.exe"), None);
+    }
+
+    #[test]
+    fn app_icon_by_name_resolves_live_process_history_and_disk_cache_fallbacks() {
+        let dir = std::env::temp_dir().join(format!("meerkat-ipc-icon-by-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let cmd_src = root.join("System32").join("cmd.exe");
+        let exe_live = dir.join("liveapp.exe");
+        let exe_proc = dir.join("helperproc.exe");
+        let exe_hist = dir.join("closedhist.exe");
+        std::fs::copy(&cmd_src, &exe_live).unwrap();
+        std::fs::copy(&cmd_src, &exe_proc).unwrap();
+        std::fs::copy(&cmd_src, &exe_hist).unwrap();
+
+        let icons = crate::icons::Icons::open(&dir);
+        let history = Mutex::new(crate::apphistory::AppHistory::open(&dir));
+
+        let snap = Snapshot {
+            taken_at_ms: 1_800_000_000_000,
+            machine: crate::models::MachineInfo {
+                hostname: "h".into(),
+                os_version: "w".into(),
+                chip_name: "c".into(),
+                physical_cores: Some(2),
+                logical_cores: 4,
+                total_memory_bytes: 8 << 30,
+                uptime_seconds: 10,
+            },
+            cpu: Default::default(),
+            memory: Default::default(),
+            disk: Default::default(),
+            network: Default::default(),
+            gpu: Default::default(),
+            battery: Default::default(),
+            temperature: Default::default(),
+            apps: vec![crate::models::AppInfo {
+                key: "live".into(),
+                name: "Live Display".into(),
+                exe_path: exe_live.to_string_lossy().into_owned(),
+                kind: crate::models::AppKind::App,
+                main_pid: 101,
+                process_count: 1,
+                cpu_percent: 10.0,
+                memory_bytes: 10 << 20,
+                read_bytes_per_second: 0.0,
+                write_bytes_per_second: 0.0,
+                read_bytes_total: 0,
+                write_bytes_total: 0,
+                connections: 0,
+                listening_ports: vec![],
+                oldest_started_at_ms: None,
+                windows: vec![crate::models::WindowInfo { hwnd: 42, pid: 101, title: "Live".into(), visible: true }],
+                pids: vec![101],
+                unmeasured_processes: 0,
+                services: vec![],
+                can_quit: true,
+                control: Default::default(),
+                project: None,
+            }],
+            process_count: 2,
+            sampler_cost_microseconds: 0,
+        };
+        let procs = vec![crate::metrics::grouping::ProcSample {
+            pid: 202,
+            ppid: Some(101),
+            name: "helperproc.exe".into(),
+            exe: exe_proc.to_string_lossy().into_owned(),
+            dir: dir.to_string_lossy().to_lowercase(),
+            session: Some(1),
+            args: vec![],
+            cpu_percent: 0.0,
+            memory_bytes: 1 << 20,
+            read_total: 0,
+            write_total: 0,
+            started_at_ms: None,
+            measurable: true,
+            can_quit: true,
+            private_bytes: 1 << 20,
+            threads: 1,
+            handles: 1,
+            project: None,
+        }];
+
+        // Record closed app in history and flush it so it lives in SQLite.
+        {
+            let mut hist_snap = snap.clone();
+            hist_snap.apps[0].key = "closed".into();
+            hist_snap.apps[0].exe_path = exe_hist.to_string_lossy().into_owned();
+            let mut h = history.lock().unwrap();
+            h.record(&hist_snap, 2.0);
+            h.flush();
+        }
+
+        // 1. Live snapshot match by exe leaf & display name.
+        let t_live = resolve_icon_target(Some(&snap), &procs, &history, "liveapp.exe");
+        assert_eq!(t_live.as_ref().map(|t| (t.1, t.2)), Some((Some(101), Some(42))));
+        assert!(matches!(
+            resolve_icon_by_name_blocking(&icons, t_live, "liveapp.exe", 32),
+            crate::icons::IconStatus::Ok(_)
+        ));
+        let t_display = resolve_icon_target(Some(&snap), &procs, &history, "live display");
+        assert!(t_display.is_some());
+
+        // 2. Live process list match.
+        let t_proc = resolve_icon_target(Some(&snap), &procs, &history, "helperproc.exe");
+        assert_eq!(t_proc.as_ref().map(|t| t.1), Some(Some(202)));
+        assert!(matches!(
+            resolve_icon_by_name_blocking(&icons, t_proc, "helperproc.exe", 32),
+            crate::icons::IconStatus::Ok(_)
+        ));
+
+        // 3. History match for closed app, and then delete its exe to verify cached-by-name fallback.
+        let t_hist = resolve_icon_target(Some(&snap), &procs, &history, "closedhist.exe");
+        assert!(t_hist.is_some());
+        assert!(matches!(
+            resolve_icon_by_name_blocking(&icons, t_hist.clone(), "closedhist.exe", 32),
+            crate::icons::IconStatus::Ok(_)
+        ));
+        std::fs::remove_file(&exe_hist).unwrap();
+        let fresh_icons = crate::icons::Icons::open(&dir);
+        assert!(matches!(
+            resolve_icon_by_name_blocking(&fresh_icons, t_hist, "closedhist.exe", 32),
+            crate::icons::IconStatus::Ok(_)
+        ));
+
+        // 4. Unknown app returns PathMissing.
+        let t_missing = resolve_icon_target(Some(&snap), &procs, &history, "unknown.exe");
+        assert_eq!(t_missing, None);
+        assert_eq!(
+            resolve_icon_by_name_blocking(&fresh_icons, None, "unknown.exe", 32),
+            crate::icons::IconStatus::PathMissing
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 /// The connected Bluetooth devices and what their batteries can honestly say. Read on demand: a

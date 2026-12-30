@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Bluetooth, FolderOpen, Gauge, RefreshCw, RotateCcw, Search, Shield, ShieldCheck, Trash2, Volume2 } from "lucide-react";
+import { ArrowLeft, Bluetooth, ChevronRight, FolderOpen, Gauge, RefreshCw, RotateCcw, Search, Shield, ShieldCheck, Trash2, Volume2 } from "lucide-react";
 import { ipc, listenEvent } from "../lib/ipc";
 import { subscribe } from "../lib/subscribe";
 import {
@@ -43,11 +43,11 @@ const TOOL_ICONS: Record<ToolId, ReactNode> = {
   startup: <ShieldCheck size={22} strokeWidth={1.8} />,
 };
 
-const TOOLS: Array<{ id: ToolId; name: Key; description: Key }> = [
-  { id: "sound", name: "tools.sound.name", description: "tools.sound.description" },
-  { id: "bluetooth", name: "tools.bluetooth.name", description: "tools.bluetooth.description" },
-  { id: "perf", name: "tools.perf.name", description: "tools.perf.description" },
-  { id: "startup", name: "tools.startup.name", description: "tools.startup.description" },
+const TOOLS: Array<{ id: ToolId; name: Key; description: Key; tone: string }> = [
+  { id: "sound", name: "tools.sound.name", description: "tools.sound.description", tone: "var(--m-cpu)" },
+  { id: "bluetooth", name: "tools.bluetooth.name", description: "tools.bluetooth.description", tone: "var(--m-network)" },
+  { id: "perf", name: "tools.perf.name", description: "tools.perf.description", tone: "var(--m-gpu)" },
+  { id: "startup", name: "tools.startup.name", description: "tools.startup.description", tone: "var(--m-memory)" },
 ];
 
 /**
@@ -89,8 +89,10 @@ export function ToolsTab({ onOpenTool }: { onOpenTool: (tool: ToolId) => void })
   return (
     <div className="stack tools-page">
       <header className="tools-heading">
-        <h1>{t("tools.title")}</h1>
-        <p className="muted">{t("tools.subtitle")}</p>
+        <div>
+          <h1>{t("tools.title")}</h1>
+          <p className="muted">{t("tools.subtitle")}</p>
+        </div>
       </header>
       <div className="tools-grid">
         {TOOLS.map((tool) => (
@@ -99,6 +101,7 @@ export function ToolsTab({ onOpenTool }: { onOpenTool: (tool: ToolId) => void })
             type="button"
             className="tool-card"
             data-tool={tool.id}
+            style={{ ["--tool-tone" as string]: tool.tone }}
             aria-label={t("tools.open", { name: t(tool.name) })}
             onClick={() => onOpenTool(tool.id)}
           >
@@ -107,7 +110,10 @@ export function ToolsTab({ onOpenTool }: { onOpenTool: (tool: ToolId) => void })
             </span>
             <span className="tool-name">{t(tool.name)}</span>
             <span className="tool-description">{t(tool.description)}</span>
-            <Badge variant={ipc.enabled ? "accent" : "faint"}>{ipc.enabled ? t("tools.available") : t("tools.desktopOnly")}</Badge>
+            <span className="tool-meta">
+              {!ipc.enabled && <Badge variant="faint">{t("tools.desktopOnly")}</Badge>}
+              <ChevronRight size={15} className="tool-chevron" aria-hidden="true" />
+            </span>
           </button>
         ))}
       </div>
@@ -329,14 +335,19 @@ export function StartupManager({ onBack }: { onBack: () => void }) {
                   : item.accessDenied ? t("startup.unwritable")
                   : !item.canToggle ? t("startup.error.unsupported") : null;
                 const consent = machineRun && item.requiresElevation && !reason && !denied;
+                const visibleRisks = item.risks.filter((risk) => risk !== "affectsAllUsers" && risk !== "unsupportedEntry");
                 return (
                   <Fragment key={item.id}>
                     <tr className={pending ? "pending" : undefined}>
                       <td>
                         <span className="startup-name" title={item.name}>{item.name}</span>
-                        {item.risks.filter((risk) => risk !== "affectsAllUsers" && risk !== "unsupportedEntry").map((risk) => (
-                          <Pill key={risk} tone="warn">{t(startupRiskKey(risk))}</Pill>
-                        ))}
+                        {visibleRisks.length > 0 && (
+                          <span className="startup-risks">
+                            {visibleRisks.map((risk) => (
+                              <Pill key={risk} tone="warn">{t(startupRiskKey(risk))}</Pill>
+                            ))}
+                          </span>
+                        )}
                         {reason && <span className="startup-reason" id={"reason-" + item.id}>{reason}</span>}
                         {actionError?.id === item.id && <span className="startup-reason" role="alert">{actionError.message}</span>}
                       </td>

@@ -8,7 +8,8 @@
 
 .panel {
   margin: 10px 12px 14px;
-  min-width: 340px;
+  min-width: 296px;
+  max-width: calc(100vw - 24px);
   /* The window is the card plus its own margins, so the card may grow to the window minus those
      24 vertical pixels before a short panel must take the space from the rows instead of the
      tab strip. */
@@ -69,25 +70,37 @@
   color: var(--text-2);
 }
 .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
   width: 24px;
   height: 22px;
+  border: 1px solid transparent;
   border-radius: var(--r-xs);
   /* A glyph the user has to read and recognise, not a mark: --text-2 keeps it legible on
      the panel's own scope, where --text-3 falls under 3:1. */
   color: var(--text-2);
   font-size: var(--text-detail);
   margin-left: auto;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
 }
 .icon-btn + .icon-btn {
   margin-left: 0;
 }
 .icon-btn:hover {
   background: var(--surface-2);
+  border-color: var(--line);
   color: var(--text);
 }
 .icon-btn.on {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.icon-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: -2px;
 }
 
 .panel-metrics {
@@ -106,7 +119,7 @@
   max-height: calc(100vh - 184px);
 }
 .panel-metrics.tiles {
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
 }
 .panel-metrics.list {
   grid-template-columns: 1fr;
@@ -119,18 +132,20 @@
   gap: 2px;
   min-width: 0;
   padding: 8px 10px 6px;
+  border: 1px solid var(--line);
   border-radius: var(--r-row);
   /* A subtle wash groups each tile without a stripe that could imply a pinned item. */
   background: color-mix(in srgb, var(--text) 5.5%, transparent);
   position: relative;
   overflow: hidden;
-  transition: background var(--t-fast);
+  transition: background var(--t-fast), border-color var(--t-fast);
 }
 .tile.clickable {
   cursor: pointer;
 }
 .tile.clickable:hover {
   background: color-mix(in srgb, var(--text) 9%, transparent);
+  border-color: var(--line-strong);
 }
 .tile.clickable:focus-visible,
 .list-row.clickable:focus-visible {
@@ -160,10 +175,10 @@
 
 .list-row {
   display: grid;
-  grid-template-columns: 74px 1fr 90px;
+  grid-template-columns: minmax(0, 76px) minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--sp-3);
-  padding: 5px 10px;
+  gap: 8px;
+  padding: 5px 8px;
   border-radius: var(--r-sm);
 }
 .list-row:hover {
@@ -175,15 +190,23 @@
   color: var(--text-2);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .list-value {
   font-size: var(--text-detail);
   font-weight: var(--weight-strong);
   text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .list-spark {
   height: 14px;
-  width: 100%;
+  width: 64px;
 }
 
 .panel-apps {
@@ -240,17 +263,20 @@
   font-size: var(--text-chip);
 }
 .panel-open-tab {
-  margin-top: 4px;
-  padding: 5px 8px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
   border-radius: var(--r-sm);
+  background: var(--surface-2);
   text-align: center;
   font-size: var(--text-chip);
   color: var(--text-2);
   cursor: pointer;
-  transition: background var(--t-fast), color var(--t-fast);
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
 }
 .panel-open-tab:hover {
-  background: var(--surface-2);
+  background: var(--surface-3);
+  border-color: var(--line-strong);
   color: var(--text);
 }
 .panel-open-tab:focus-visible {

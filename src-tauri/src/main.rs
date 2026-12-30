@@ -122,6 +122,7 @@ fn run() -> tauri::Result<()> {
             ipc::audio_set_volume,
             ipc::audio_set_endpoint,
             ipc::app_icon,
+            ipc::app_icon_by_name,
             ipc::app_processes,
             ipc::focus_window,
             ipc::reveal_in_explorer,
@@ -155,13 +156,20 @@ fn run() -> tauri::Result<()> {
         .on_menu_event(menu::on_menu_event)
         .on_tray_icon_event(menu::on_tray_event)
         .on_window_event(|window, event| match event {
-            WindowEvent::CloseRequested { api, .. } => {
-                // Closing the window keeps Meerkat in the tray, like the Mac version.
-                if window.label() == "main" {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+            WindowEvent::CloseRequested { .. } => {
+                menu::try_mark_closing(window.app_handle(), window.label());
                 ipc::refresh_visibility(window.app_handle());
+            }
+            WindowEvent::Destroyed => {
+                // Closing destroys the WebView2 window to reclaim background memory while Meerkat
+                // keeps monitoring from the tray (see ExitRequested below).
+                if window.label() == "panel" {
+                    if let Some(state) = window.try_state::<AppState>() {
+                        state.panel_pinned.store(false, Ordering::Relaxed);
+                    }
+                }
+                ipc::refresh_visibility_except(window.app_handle(), Some(window.label()));
+                menu::on_window_destroyed(window.app_handle(), window.label());
             }
             WindowEvent::Focused(false) => {
                 if window.label() == "panel" && !panel_pinned(window) {
@@ -170,7 +178,11 @@ fn run() -> tauri::Result<()> {
                     if window.is_visible().unwrap_or(false) {
                         menu::note_panel_blur(window.app_handle());
                     }
-                    let _ = window.hide();
+                    if menu::try_mark_closing(window.app_handle(), "panel")
+                        && window.close().is_err()
+                    {
+                        menu::clear_closing(window.app_handle(), "panel");
+                    }
                 }
                 ipc::refresh_visibility(window.app_handle());
             }
@@ -226,6 +238,8 @@ fn run() -> tauri::Result<()> {
                 interface_visible: AtomicBool::new(false),
                 mcp_enabled: AtomicBool::new(initial.mcp_enabled),
                 panel_pinned: AtomicBool::new(false),
+                main_thread_id: std::thread::current().id(),
+                window_lifecycle: Mutex::new(menu::WindowLifecycle::default()),
                 panel_anchor: Mutex::new(None),
                 panel_size: Mutex::new(None),
                 panel_blurred_at: AtomicU64::new(0),
@@ -237,10 +251,6 @@ fn run() -> tauri::Result<()> {
             let handle = app.handle().clone();
             tray::rebuild(&handle);
 
-            if let Some(window) = handle.get_webview_window("main") {
-                let _ = window.set_skip_taskbar(!initial.show_in_taskbar);
-            }
-
             autostart::reconcile(&handle, initial.start_at_login);
 
             spawn_sampler(handle.clone());
@@ -249,32 +259,41 @@ fn run() -> tauri::Result<()> {
                 mcp::start(handle.clone());
             }
 
-            // Restore remembered app volumes before anything starts playing sound.
-            if audio::init_com().is_ok() {
-                let dir = handle.state::<AppState>().data_dir.clone();
-                match audio::apply_saved_volumes(&dir.join("audio-volumes.json")) {
-                    Ok(0) => {}
-                    Ok(count) => crate::diag::info(format!("restored {count} saved app volumes")),
-                    Err(error) => crate::diag::warn(format!("restore saved volumes: {error}")),
-                }
-            }
+            // Restore remembered app volumes on a worker thread so the main GUI thread stays free
+            // of MTA COM (`COINIT_MULTITHREADED`), which would otherwise break `OleInitialize`
+            // (STA) when Tauri creates a WebView2 window on demand.
+            let volumes_file = handle.state::<AppState>().data_dir.join("audio-volumes.json");
+            let _ = std::thread::Builder::new()
+                .name("meerkat-audio-restore".into())
+                .spawn(move || {
+                    if audio::init_com().is_ok() {
+                        match audio::apply_saved_volumes(&volumes_file) {
+                            Ok(0) => {}
+                            Ok(count) => crate::diag::info(format!("restored {count} saved app volumes")),
+                            Err(error) => crate::diag::warn(format!("restore saved volumes: {error}")),
+                        }
+                    }
+                });
 
-            // Opened by hand it shows its window; started at sign-in it stays in the tray.
+            // Opened by hand it builds and shows its window; started at sign-in it stays in the
+            // tray with zero WebView2 windows created until the user opens one.
             let at_startup = std::env::args().any(|a| a == autostart::FLAG);
-            if at_startup {
-                if let Some(window) = handle.get_webview_window("main") {
-                    let _ = window.hide();
-                }
-            } else {
+            if !at_startup {
                 menu::show_main(&handle, None);
             }
             Ok(())
         })
         .build(tauri::generate_context!())?
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            // Keep Meerkat alive in the tray when all WebView windows are closed; explicit
+            // `app.exit(0)` (tray Quit / `quit_meerkat`) carries `Some(code)` and exits cleanly.
+            tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+                api.prevent_exit();
+            }
+            tauri::RunEvent::Exit => {
                 on_exit(app);
             }
+            _ => {}
         });
     Ok(())
 }

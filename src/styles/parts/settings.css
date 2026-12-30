@@ -9,12 +9,20 @@
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   position: sticky;
-  top: 0;
+  top: var(--sp-2);
+  padding: 6px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--card-shadow);
 }
 .settings-nav button {
   padding: 7px 10px;
+  border-radius: var(--r-md);
+  justify-content: flex-start;
+  text-align: left;
 }
 
 .settings-nav button.on {
@@ -23,23 +31,34 @@
   font-weight: 600;
 }
 
-.settings-nav button:hover { background: var(--surface-2); }
+.settings-nav button:not(.on):hover { background: var(--surface-2); }
 .settings-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-bottom: var(--sp-5);
+  gap: 0;
+  padding-bottom: var(--sp-3);
+}
+.settings-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--card-shadow);
+  border-radius: var(--r-lg);
+  padding: var(--sp-3) var(--sp-4);
+  margin-bottom: var(--sp-3);
 }
 .settings .hint.faint,
 .settings .row-hint {
   color: var(--ink-secondary);
 }
 .settings-group h4 {
-  margin: var(--sp-4) 0 var(--sp-1);
-  padding: 0 10px var(--sp-2);
+  margin: 0 0 var(--sp-2);
+  padding: 0 6px var(--sp-2);
   border-bottom: 1px solid var(--line);
   color: var(--text);
-  font-size: 14px;
+  font-size: 13.5px;
+}
+.settings-card .tab-config > h4.section-title {
+  margin-top: var(--sp-3);
 }
 .row-setting {
   display: grid;
@@ -74,15 +93,16 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: 6px 10px;
+  padding: 7px 10px;
   border-radius: var(--r-row);
-  background: var(--surface);
-  margin-bottom: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  margin-bottom: 6px;
   font-size: var(--text-detail);
 }
 .tray-row > button:where(:not(.ui-chip, .ui-switch, [aria-pressed], [role="switch"], [role="combobox"])) {
   color: var(--ink-secondary);
-  padding: 2px 5px;
+  padding: 2px 6px;
   border-radius: var(--r-xs);
 }
 .tray-row > button:where(:not(.ui-chip, .ui-switch, [aria-pressed], [role="switch"], [role="combobox"])):hover {
@@ -99,7 +119,7 @@
 }
 /* A tab's sections, indented under the tab they belong to. */
 .tab-config {
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 .tab-config > .tray-row {
   margin-bottom: 0;
@@ -107,12 +127,13 @@
 .section-list {
   display: flex;
   flex-direction: column;
-  margin: 2px 0 6px var(--sp-5);
+  margin: 4px 0 6px var(--sp-5);
   padding-left: var(--sp-3);
   border-left: 1px solid var(--line-strong);
 }
 .section-list .tray-row {
   background: transparent;
+  border-color: transparent;
   margin-bottom: 2px;
 }
 .reset-tab {
@@ -143,7 +164,7 @@
   align-items: center;
   gap: var(--sp-2);
   flex-wrap: wrap;
-  margin: var(--sp-2) 0 var(--sp-4);
+  margin: var(--sp-2) 0 var(--sp-1);
   font-size: var(--text-detail);
   color: var(--text-2);
 }
@@ -170,8 +191,19 @@
   background: var(--surface-3);
 }
 .reset {
-  margin-top: var(--sp-4);
+  margin-top: var(--sp-2);
   align-self: flex-start;
+  border: 1px solid var(--danger-edge);
+  border-radius: var(--r-sm);
+  padding: 6px 12px;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  color: var(--badge-danger);
+  background: transparent;
+}
+.reset:hover:not(:disabled) {
+  background: var(--danger-tint);
+  border-color: var(--m-danger);
 }
 
 @media (max-width: 760px) {

@@ -486,7 +486,10 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
             style={{ ["--tone" as string]: TONE[card.metric] }}
           >
             <span className="metric-top">
-              <span className="metric-label">{card.label}</span>
+              <span className="metric-label">
+                <span className="metric-dot" aria-hidden="true" />
+                <span className="truncate">{card.label}</span>
+              </span>
               <span className="metric-value num">{card.value}</span>
             </span>
             <span className="metric-sub">{card.sub}</span>
@@ -506,18 +509,38 @@ export function OverviewTab({ onOpenTab, search }: { onOpenTab: (tab: string) =>
         order={order}
         parts={{
           charts: (
-            <Card title={t("overview.title")} right={<RangePicker value={range} onChange={setRange} />}>
-              <div className="two-col">
-                <div>
-                  <h4 className="section-title">{t("metric.cpu")}</h4>
-                  <HistoryChart metric="cpu" range={range} tone={TONE.cpu} units={units} t={t} />
-                </div>
-                <div>
-                  <h4 className="section-title">{t("metric.memory")}</h4>
-                  <HistoryChart metric="memory" range={range} tone={TONE.memory} units={units} t={t} />
-                </div>
+            <section className="overview-charts" aria-label={t("overview.title")}>
+              <header className="overview-charts-head">
+                <h3 className="m-0 text-sm font-[650] text-foreground">{t("overview.title")}</h3>
+                <RangePicker value={range} onChange={setRange} />
+              </header>
+              <div className="two-col overview-charts-grid">
+                <Card
+                  className="chart-card"
+                  tone={TONE.cpu}
+                  title={t("metric.cpu")}
+                  right={
+                    <span className="chart-card-reading num">
+                      {Math.round(snapshot.cpu.totalPercent)}%
+                    </span>
+                  }
+                >
+                  <HistoryChart metric="cpu" range={range} tone={TONE.cpu} units={units} t={t} chartKey="chart.cpu" />
+                </Card>
+                <Card
+                  className="chart-card"
+                  tone={TONE.memory}
+                  title={t("metric.memory")}
+                  right={
+                    <span className="chart-card-reading num">
+                      {formatBytes(snapshot.memory.inUseBytes, units)}
+                    </span>
+                  }
+                >
+                  <HistoryChart metric="memory" range={range} tone={TONE.memory} units={units} t={t} chartKey="chart.memory" />
+                </Card>
               </div>
-            </Card>
+            </section>
           ),
           topApps: (
             <Card title={t("section.overview.topApps")}>
@@ -706,6 +729,25 @@ export function MemoryTab({ search }: { search?: string }) {
         </Card>
       </div>
 
+      <Card title={t("memoryMap.title")} tone={TONE.memory}>
+        <AppTreemap
+          apps={snapshot.apps ?? []}
+          valueOf={(app) => app.memoryBytes}
+          label={t("memoryMap.title")}
+          tone={TONE.memory}
+          format={(value) => formatBytes(value, units)}
+          caption={(mapped) =>
+            t("memoryMap.help", {
+              mapped: formatBytes(mapped, units),
+              inUse: formatBytes(m.inUseBytes, units),
+            })
+          }
+          levelCaption={(count, mapped) =>
+            t("memoryMap.levelHelp", { count, value: formatBytes(mapped, units) })
+          }
+        />
+      </Card>
+
       <Sections
         order={order}
         parts={{
@@ -783,11 +825,11 @@ function TotalsCard({ kind }: { kind: "network" | "disk" }) {
   });
   return (
     <Card title={t(network ? "totals.network" : "totals.disk")}>
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-3 gap-3 max-[520px]:grid-cols-1">
         {spans.map(([label, days]) => {
           const [first, second] = pick(sumDays(rows, days, live));
           return (
-            <div key={days} className="min-w-0">
+            <div key={days} className="min-w-0 rounded-md border border-border bg-surface-2 p-3">
               <div className="stat-label">{label}</div>
               <div className="num truncate text-[15px] font-[650]">
                 {network ? "↓ " : `${labels[0]} `}
@@ -1098,7 +1140,16 @@ function PortsCard() {
                 onKeyDown={(event) => event.key === "Enter" && row.app && openDetail(row.app.key)}
               >
                 <span className="port-number num">{row.port}</span>
-                <span className={`port-scope ${row.scope === "network" ? "open" : ""}`}>{scope(row)}</span>
+                <Pill
+                  className={`port-scope max-w-full justify-self-start ${
+                    row.scope === "network"
+                      ? "open !text-[color:var(--badge-warn)]"
+                      : "!text-[color:var(--ink-secondary)]"
+                  }`}
+                  tone={row.scope === "network" ? "warn" : "faint"}
+                >
+                  <span className="truncate">{scope(row)}</span>
+                </Pill>
                 <AppIcon
                   name={label}
                   seed={row.app?.key ?? String(row.pid)}
@@ -1314,53 +1365,55 @@ function GpuAdapterTable({ adapters }: { adapters: GpuAdapter[] }) {
   if (adapters.length < 2) return null;
   return (
     <Card title={t("section.gpu.adapters")} tone={TONE.gpu}>
-      <div className="breakdown" role="table" aria-label={t("section.gpu.adapters")}>
-        <div className="gpu-adapter-row gpu-adapter-head" role="row">
-          <span role="columnheader" />
-          <span className="stat-label" role="columnheader">{t("gpu.colLoad")}</span>
-          <span className="stat-label" role="columnheader">{t("gpu.vram")}</span>
-          <span className="stat-label" role="columnheader">{t("gpu.colTemp")}</span>
-          <span className="stat-label" role="columnheader">{t("label.fan")}</span>
-          <span className="stat-label" role="columnheader">{t("gpu.colPower")}</span>
-        </div>
-        {adapters.map((adapter) => {
-          const hot = adapter.temperatureC !== null && adapter.temperatureC >= GPU_HOT_CELSIUS;
-          return (
-            <div key={adapter.index} className="gpu-adapter-row" role="row">
-              <span className="break-label truncate" title={adapter.name} role="cell">
-                {adapter.name}
-              </span>
-              <div className="flex items-center gap-2" role="cell">
-                <div className="flex-1">
-                  <Meter ratio={(adapter.utilizationPercent ?? 0) / 100} color={TONE.gpu} />
+      <div className="overflow-x-auto">
+        <div className="breakdown gpu-adapter-table" role="table" aria-label={t("section.gpu.adapters")}>
+          <div className="gpu-adapter-row gpu-adapter-head" role="row">
+            <span role="columnheader" />
+            <span className="stat-label" role="columnheader">{t("gpu.colLoad")}</span>
+            <span className="stat-label" role="columnheader">{t("gpu.vram")}</span>
+            <span className="stat-label" role="columnheader">{t("gpu.colTemp")}</span>
+            <span className="stat-label" role="columnheader">{t("label.fan")}</span>
+            <span className="stat-label" role="columnheader">{t("gpu.colPower")}</span>
+          </div>
+          {adapters.map((adapter) => {
+            const hot = adapter.temperatureC !== null && adapter.temperatureC >= GPU_HOT_CELSIUS;
+            return (
+              <div key={adapter.index} className="gpu-adapter-row" role="row">
+                <span className="break-label truncate" title={adapter.name} role="cell">
+                  {adapter.name}
+                </span>
+                <div className="flex items-center gap-2" role="cell">
+                  <div className="flex-1">
+                    <Meter ratio={(adapter.utilizationPercent ?? 0) / 100} color={TONE.gpu} />
+                  </div>
+                  <span className="num w-11">
+                    {adapter.utilizationPercent === null
+                      ? "—"
+                      : formatPercent(adapter.utilizationPercent, units.locale)}
+                  </span>
                 </div>
-                <span className="num w-11">
-                  {adapter.utilizationPercent === null
-                    ? "—"
-                    : formatPercent(adapter.utilizationPercent, units.locale)}
+                <span className="num whitespace-nowrap" role="cell">
+                  {isIntegrated(adapter)
+                    ? // A reserved slice of system RAM is not a card's memory, and "0 B / 128 MB"
+                      // would read as one that is empty.
+                      t("gpu.sharedVram")
+                    : adapter.dedicatedTotalBytes
+                      ? `${adapter.dedicatedUsedBytes === null ? "—" : formatBytes(adapter.dedicatedUsedBytes, units)} / ${formatBytes(adapter.dedicatedTotalBytes, units)}`
+                      : "—"}
+                </span>
+                <span className="num" role="cell" style={hot ? { color: "var(--m-danger)" } : undefined}>
+                  {adapter.temperatureC === null ? "—" : formatTemp(adapter.temperatureC, units)}
+                </span>
+                <span className="num faint" role="cell">
+                  {adapter.fanPercent === null ? "—" : `${Math.round(adapter.fanPercent)}%`}
+                </span>
+                <span className="num faint" role="cell">
+                  {adapter.powerWatts === null ? "—" : `${adapter.powerWatts.toFixed(0)} W`}
                 </span>
               </div>
-              <span className="num whitespace-nowrap" role="cell">
-                {isIntegrated(adapter)
-                  ? // A reserved slice of system RAM is not a card's memory, and "0 B / 128 MB"
-                    // would read as one that is empty.
-                    t("gpu.sharedVram")
-                  : adapter.dedicatedTotalBytes
-                    ? `${adapter.dedicatedUsedBytes === null ? "—" : formatBytes(adapter.dedicatedUsedBytes, units)} / ${formatBytes(adapter.dedicatedTotalBytes, units)}`
-                    : "—"}
-              </span>
-              <span className="num" role="cell" style={hot ? { color: "var(--m-danger)" } : undefined}>
-                {adapter.temperatureC === null ? "—" : formatTemp(adapter.temperatureC, units)}
-              </span>
-              <span className="num faint" role="cell">
-                {adapter.fanPercent === null ? "—" : `${Math.round(adapter.fanPercent)}%`}
-              </span>
-              <span className="num faint" role="cell">
-                {adapter.powerWatts === null ? "—" : `${adapter.powerWatts.toFixed(0)} W`}
-              </span>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </Card>
   );
@@ -1415,73 +1468,174 @@ function GpuAppsCard({ rows, search }: { rows: GpuAppRow[]; search?: string }) {
   );
 }
 
+const LIBRE_STATES = new Set(["off", "connecting", "ready", "empty", "unauthorized", "failed"] as const);
+type LibreState = "off" | "connecting" | "ready" | "empty" | "unauthorized" | "failed";
+
 function ThermalReadings() {
   const { snapshot, t, units } = useStore();
   if (!snapshot) return null;
-  const { temperature, gpu, machine, takenAtMs } = snapshot;
-  const libre = temperature.libre;
-  const cpu = libre?.temperatures.filter((s) => s.cpu) ?? [];
-  const board = libre?.temperatures.filter((s) => s.board) ?? [];
-  const libreSource = (id: string) => "LibreHardwareMonitor · " + id.split("/").slice(0, -2).join("/");
-  const status = t(`temperature.libre.${libre?.state ?? "off"}`);
+  const temperature = snapshot.temperature ?? null;
+  const gpu = snapshot.gpu ?? null;
+  const machine = snapshot.machine ?? null;
+  const takenAtMs = snapshot.takenAtMs;
+  const libre = temperature?.libre ?? null;
+  const libreTemps = Array.isArray(libre?.temperatures)
+    ? libre.temperatures.filter((s) => Boolean(s) && typeof s === "object")
+    : [];
+  const libreFans = Array.isArray(libre?.fans)
+    ? libre.fans.filter((f) => Boolean(f) && typeof f === "object")
+    : [];
+  const sensors = Array.isArray(temperature?.sensors)
+    ? temperature.sensors.filter((s) => Boolean(s) && typeof s === "object")
+    : [];
+  const cpu = libreTemps.filter((s) => s.cpu);
+  const board = libreTemps.filter((s) => s.board);
+  const libreSource = (id?: string | null) => {
+    const clean = typeof id === "string" ? id : "";
+    const prefix = clean.split("/").slice(0, -2).join("/");
+    return prefix ? `LibreHardwareMonitor · ${prefix}` : "LibreHardwareMonitor";
+  };
+  const rawLibreState = libre?.state;
+  const libreState: LibreState =
+    rawLibreState == null
+      ? "off"
+      : LIBRE_STATES.has(rawLibreState as LibreState)
+        ? (rawLibreState as LibreState)
+        : "failed";
+  const status = t(`temperature.libre.${libreState}`);
+  const libreTone =
+    libreState === "ready"
+      ? "accent"
+      : libreState === "connecting"
+        ? "warn"
+        : libreState === "unauthorized" || libreState === "failed"
+          ? "danger"
+          : "faint";
   const missing = t("temperature.noReading");
-  const degrees = (value: number | null) => value == null ? missing : formatTemp(value, units);
-  const row = (name: string, source: string, value: string) => (
-    <div className="flex items-center justify-between gap-3 border-b border-line py-2 last:border-0">
+  const degrees = (value: number | null | undefined) =>
+    typeof value === "number" && Number.isFinite(value) ? formatTemp(value, units) : missing;
+  const row = (key: string, name: string, sourceText: string, value: string) => (
+    <div key={key} className="flex items-center justify-between gap-3 border-b border-border py-2.5 last:border-b-0">
       <div className="min-w-0 [overflow-wrap:anywhere]">
-        <div className="font-medium">{name}</div>
-        <div className="hint faint">{source}</div>
+        <div className="text-[13px] font-medium">{name}</div>
+        <div className="mt-0.5 text-[11.5px] text-ink-2">{sourceText}</div>
       </div>
-      <span className={value === missing ? "hint faint text-right" : "num shrink-0 text-lg font-semibold"}>{value}</span>
+      <span className={value === missing ? "shrink-0 text-right text-[11.5px] text-ink-2" : "num shrink-0 text-lg font-semibold"}>{value}</span>
     </div>
   );
+  const rawAdapters = Array.isArray(gpu?.adapters)
+    ? gpu.adapters.filter((a): a is GpuAdapter => Boolean(a) && typeof a === "object")
+    : [];
+  const adapterName = (a: GpuAdapter) => (typeof a.name === "string" && a.name.trim() ? a.name : "GPU");
   // The current NVML bridge matches by name. Equal model names cannot identify individual cards.
-  const adapters = [...new Map(gpu.adapters.map((a) => [a.name, a])).values()];
-  const source = (a: GpuAdapter) =>
-    gpu.adapters.filter((other) => other.name === a.name).length > 1
-      ? t("temperature.sameModel") : "GPU · NVIDIA NVML";
+  const adapters = [...new Map(rawAdapters.map((a) => [adapterName(a), a])).values()];
+  const source = (a: GpuAdapter) => {
+    const name = adapterName(a);
+    return rawAdapters.filter((other) => adapterName(other) === name).length > 1
+      ? t("temperature.sameModel")
+      : "GPU · NVIDIA NVML";
+  };
+  const cpuFallbackName = typeof machine?.chipName === "string" && machine.chipName.trim() ? machine.chipName : "CPU";
+  const formatTime = (ms: number | null | undefined) =>
+    typeof ms === "number" && Number.isFinite(ms) ? new Date(ms).toLocaleTimeString(units.locale) : "—";
+
   return (
     <>
       <Card title={t("metric.temperature")} tone={TONE.temperature}>
-        {cpu.length > 0 ? cpu.map((s) => (
-          <div key={s.id}>{row(s.label, libreSource(s.id), degrees(s.value))}</div>
-        )) : row(machine.chipName, "CPU · Windows", degrees(temperature.cpuCelsius))}
-        {board.length > 0 ? board.map((s) => (
-          <div key={s.id}>{row(s.label, t("temperature.motherboard") + " · " + libreSource(s.id), degrees(s.value))}</div>
-        )) : row(t("temperature.motherboard"), "LibreHardwareMonitor", missing)}
-        {adapters.map((a) => (
-          <div key={a.index}>{row(a.name, a.temperatureC == null ? "GPU" : source(a), degrees(a.temperatureC))}</div>
-        ))}
-        {!adapters.some((a) => a.temperatureC != null) && (temperature.gpuCelsius != null || !adapters.length) &&
-          row("GPU", "Windows", degrees(temperature.gpuCelsius))}
-        {temperature.sensors.map((sensor, index) => (
-          <div key={sensor.id + index}>{row(sensor.label || sensor.id, sensor.id.startsWith("zone:") ? t("temperature.zone") : "Windows · " + sensor.id, degrees(sensor.celsius))}</div>
-        ))}
-        <p className="hint faint mt-3">LibreHardwareMonitor · {status}
-          {libre?.receivedAtMs != null && " · " + t("temperature.received", {
-            time: new Date(libre.receivedAtMs).toLocaleTimeString(units.locale),
+        <div>
+          {cpu.length > 0
+            ? cpu.map((s, index) =>
+                row(
+                  s.id ? `${s.id}-${index}` : `cpu-libre-${index}`,
+                  (typeof s.label === "string" && s.label.trim()) || (typeof s.id === "string" && s.id) || cpuFallbackName,
+                  libreSource(s.id),
+                  degrees(s.value),
+                ),
+              )
+            : row("cpu-win", cpuFallbackName, "CPU · Windows", degrees(temperature?.cpuCelsius))}
+          {board.length > 0
+            ? board.map((s, index) =>
+                row(
+                  s.id ? `${s.id}-${index}` : `board-libre-${index}`,
+                  (typeof s.label === "string" && s.label.trim()) || (typeof s.id === "string" && s.id) || t("temperature.motherboard"),
+                  t("temperature.motherboard") + " · " + libreSource(s.id),
+                  degrees(s.value),
+                ),
+              )
+            : row("board-libre", t("temperature.motherboard"), "LibreHardwareMonitor", missing)}
+          {adapters.map((a, index) =>
+            row(
+              `gpu-${a.index ?? index}-${index}`,
+              adapterName(a),
+              typeof a.temperatureC === "number" && Number.isFinite(a.temperatureC) ? source(a) : "GPU",
+              degrees(a.temperatureC),
+            ),
+          )}
+          {!adapters.some((a) => typeof a.temperatureC === "number" && Number.isFinite(a.temperatureC)) &&
+            ((typeof temperature?.gpuCelsius === "number" && Number.isFinite(temperature.gpuCelsius)) || !adapters.length) &&
+            row("gpu-win", "GPU", "Windows", degrees(temperature?.gpuCelsius))}
+          {sensors.map((sensor, index) => {
+            const sensorId = typeof sensor.id === "string" ? sensor.id : "";
+            return row(
+              `${sensorId || "sensor"}-${index}`,
+              (typeof sensor.label === "string" && sensor.label.trim()) || sensorId || t("metric.temperature"),
+              sensorId.startsWith("zone:") ? t("temperature.zone") : sensorId ? "Windows · " + sensorId : "Windows",
+              degrees(sensor.celsius),
+            );
+          })}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          <span className="text-[11.5px] font-medium text-ink-2">LibreHardwareMonitor</span>
+          <Pill tone={libreTone}>{status}</Pill>
+          {typeof libre?.receivedAtMs === "number" && Number.isFinite(libre.receivedAtMs) && (
+            <span className="text-[11.5px] text-ink-2">
+              {t("temperature.received", {
+                time: formatTime(libre.receivedAtMs),
+              })}
+            </span>
+          )}
+        </div>
+        <p className="hint faint mt-2">
+          {t("temperature.sample", {
+            time: formatTime(takenAtMs),
           })}
         </p>
-        <p className="hint faint mt-3">{t("temperature.sample", {
-          time: new Date(takenAtMs).toLocaleTimeString(units.locale),
-        })}</p>
       </Card>
       <Card title={t("temperature.fans")}>
-        {adapters.map((a) => (
-          <div key={a.index}>
-            {row(a.name, a.fanPercent == null ? "GPU" : source(a),
-              a.fanPercent == null ? missing : formatPercent(a.fanPercent, units.locale, 0))}
-          </div>
-        ))}
-        {adapters.map((a) => a.fanTargetRpm?.map((rpm, i) => rpm == null ? null : (
-          <div key={a.index + "-" + i}>
-            {row(a.name + " · " + t("temperature.target", { count: i + 1 }), source(a), rpm + " RPM")}
-          </div>
-        )))}
-        {libre?.fans.map((fan) => (
-          <div key={fan.id}>{row(fan.label, libreSource(fan.id), fan.value + " RPM")}</div>
-        ))}
-        {!libre?.fans.some((fan) => fan.board) && row(t("temperature.board"), "LibreHardwareMonitor", missing)}
+        <div>
+          {adapters.map((a, index) => {
+            const fanValid = typeof a.fanPercent === "number" && Number.isFinite(a.fanPercent);
+            return row(
+              `fan-${a.index ?? index}-${index}`,
+              adapterName(a),
+              fanValid ? source(a) : "GPU",
+              fanValid ? formatPercent(a.fanPercent as number, units.locale, 0) : missing,
+            );
+          })}
+          {adapters.map((a, index) =>
+            Array.isArray(a.fanTargetRpm)
+              ? a.fanTargetRpm.map((rpm, i) =>
+                  typeof rpm === "number" && Number.isFinite(rpm)
+                    ? row(
+                        `target-${a.index ?? index}-${index}-${i}`,
+                        adapterName(a) + " · " + t("temperature.target", { count: i + 1 }),
+                        source(a),
+                        `${rpm} RPM`,
+                      )
+                    : null,
+                )
+              : null,
+          )}
+          {libreFans.map((fan, index) =>
+            row(
+              fan.id ? `${fan.id}-${index}` : `fan-libre-${index}`,
+              (typeof fan.label === "string" && fan.label.trim()) || (typeof fan.id === "string" && fan.id) || t("temperature.fans"),
+              libreSource(fan.id),
+              typeof fan.value === "number" && Number.isFinite(fan.value) ? `${fan.value} RPM` : missing,
+            ),
+          )}
+          {!libreFans.some((fan) => fan.board) && row("board-fan", t("temperature.board"), "LibreHardwareMonitor", missing)}
+        </div>
         <p className="hint faint mt-3">{t("temperature.fanHelp")}</p>
       </Card>
     </>
@@ -1493,31 +1647,51 @@ export function BatteryTab() {
   const [range, setRange] = useTabState("battery", "range", 3600);
   const order = visibleSections(settings, "battery");
   if (!snapshot) return <Missing />;
-  const b = snapshot.battery;
-
+  const b = snapshot.battery ?? null;
+  const hasBattery = Boolean(b?.hasBattery);
 
   return (
     <div className="stack">
       {/* On a machine with no battery there is nothing to report here, and the empty card
           would push the temperature panel the user can actually read below the fold. */}
-      {b.hasBattery && (
+      {hasBattery && b && (
         <div className="hero-row">
           <Card className="hero" tone={TONE.battery} title={t("battery.title")}>
             <div className="hero-figure">
-              <Tween className="huge num" value={b.chargePercent} format={(n) => formatPercent(n, units.locale)} />
+              <Tween
+                className="huge num"
+                value={typeof b.chargePercent === "number" && Number.isFinite(b.chargePercent) ? b.chargePercent : null}
+                format={(n) => formatPercent(n, units.locale)}
+              />
               <span className="faint">{b.isCharging ? t("label.charging") : b.onAcPower ? t("label.onAc") : t("label.timeRemaining")}</span>
             </div>
-            <Meter ratio={(b.chargePercent ?? 0) / 100} color={b.isCritical ? "var(--m-danger)" : TONE.battery} />
+            <Meter
+              ratio={typeof b.chargePercent === "number" && Number.isFinite(b.chargePercent) ? b.chargePercent / 100 : 0}
+              color={b.isCritical ? "var(--m-danger)" : TONE.battery}
+            />
             <div className="legend">
-              <span>{t("label.timeRemaining")} {b.remainingSeconds ? formatDuration(b.remainingSeconds, units.locale) : "—"}</span>
-              {b.powerWatts !== null && <span>{t("label.powerDraw")} {b.powerWatts?.toFixed(1)} W</span>}
+              <span>
+                {t("label.timeRemaining")}{" "}
+                {typeof b.remainingSeconds === "number" && Number.isFinite(b.remainingSeconds) && b.remainingSeconds > 0
+                  ? formatDuration(b.remainingSeconds, units.locale)
+                  : "—"}
+              </span>
+              {typeof b.powerWatts === "number" && Number.isFinite(b.powerWatts) && (
+                <span>{t("label.powerDraw")} {b.powerWatts.toFixed(1)} W</span>
+              )}
             </div>
           </Card>
           <Card title={t("label.health")} tone={TONE.battery}>
-            {b.healthPercent !== null && <Stat label={t("label.health")} value={formatPercent(b.healthPercent, units.locale)} />}
-            {b.cycleCount !== null && <Stat label={t("label.cycles")} value={String(b.cycleCount)} />}
-            {b.designCapacityWh !== null && <Stat label={t("label.designCapacity")} value={`${b.designCapacityWh.toFixed(0)} Wh`} />}
-            {b.fullChargeCapacityWh !== null && (
+            {typeof b.healthPercent === "number" && Number.isFinite(b.healthPercent) && (
+              <Stat label={t("label.health")} value={formatPercent(b.healthPercent, units.locale)} />
+            )}
+            {typeof b.cycleCount === "number" && Number.isFinite(b.cycleCount) && (
+              <Stat label={t("label.cycles")} value={String(b.cycleCount)} />
+            )}
+            {typeof b.designCapacityWh === "number" && Number.isFinite(b.designCapacityWh) && (
+              <Stat label={t("label.designCapacity")} value={`${b.designCapacityWh.toFixed(0)} Wh`} />
+            )}
+            {typeof b.fullChargeCapacityWh === "number" && Number.isFinite(b.fullChargeCapacityWh) && (
               <Stat label={t("label.fullCharge")} value={`${b.fullChargeCapacityWh.toFixed(0)} Wh`} />
             )}
             <CapacityTrend />
@@ -1537,7 +1711,7 @@ export function BatteryTab() {
               range={range}
               onRangeChange={setRange}
               series={
-                b.hasBattery
+                hasBattery
                   ? [{ metric: "battery", tone: TONE.battery, chartKey: "chart.batteryTrend" }]
                   : [{ metric: "temp", tone: TONE.temperature, chartKey: "chart.temperature", label: t("temperature.trend") }]
               }
@@ -1552,7 +1726,7 @@ export function BatteryTab() {
 /** The weekly full-charge readings Windows keeps, as a line: how fast this battery is wearing. */
 function CapacityTrend() {
   const { snapshot, units, t } = useStore();
-  const points = snapshot?.battery.capacityHistory ?? [];
+  const points = Array.isArray(snapshot?.battery?.capacityHistory) ? snapshot.battery.capacityHistory : [];
   const trend = capacityTrend(points);
   if (!trend) return null;
   return (

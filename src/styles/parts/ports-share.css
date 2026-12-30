@@ -28,7 +28,7 @@
 }
 /* Reachable from other machines: worth noticing, not alarming. */
 .port-scope.open {
-  color: var(--m-warn);
+  color: var(--badge-warn);
 }
 .port-app {
   display: flex;
@@ -45,12 +45,12 @@
   align-items: center;
   gap: var(--sp-3);
   flex-wrap: wrap;
-  margin-top: var(--sp-4);
+  margin-top: var(--sp-1);
 }
 .share-card {
-  width: 100%;
-  max-width: 380px;
+  width: min(440px, 100%);
   height: auto;
   border-radius: var(--r-card);
+  border: 1px solid var(--line-strong);
   box-shadow: var(--card-shadow);
 }

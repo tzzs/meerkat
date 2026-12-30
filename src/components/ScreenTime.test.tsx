@@ -3,7 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ScreenReport, ScreenRow } from "../lib/screenTime";
 import { ScreenTime } from "./ScreenTime";
+import { exactUsage } from "./AppCloud";
+import { UsageCalendar } from "./UsageCalendar";
 import { cacheAppIcon } from "../lib/cachedAppIcons";
+import { ipc } from "../lib/ipc";
+import { duration } from "../lib/screenUsage";
 
 const api = vi.hoisted(() => ({
   report: vi.fn<(start: string, end: string) => Promise<ScreenReport>>(),
@@ -67,9 +71,9 @@ describe("Screen Time", () => {
     expect(document.querySelector(".st-apps .st-letter")).toBeTruthy();
     act(() => cacheAppIcon("local", "C:\\Demo\\Local-Editor.exe", 32, { status: "ok", dataUrl: png }));
     expect(document.querySelector(".st-apps img")?.getAttribute("src")).toBe(png);
-    expect(document.querySelector(".st-apps strong")?.textContent).toBe("1m 59.999s");
+    expect(document.querySelector(".st-apps strong")?.textContent).toBe("1m 59s");
     click("App cloud");
-    const mark = button("Local Editor · 1m 59.999s");
+    const mark = button("Local Editor · 1m 59s");
     expect(mark.querySelector("img")?.getAttribute("src")).toBe(png);
     fireEvent.error(mark.querySelector("img")!);
     expect(mark.querySelector(".st-letter")?.getAttribute("data-initial")).toBe("L");
@@ -135,7 +139,7 @@ describe("Screen Time", () => {
     for (const [i, period] of ["Week", "Month", "Year", "Day"].entries()) {
       api.report.mockResolvedValue(report({ rows: [{ ...rows[3], displayName: period + " app", ms: (i + 1) * 1000 + 250 }] }));
       fireEvent.click(screen.getByText(period));
-      const name = period + " app · " + (i + 1) + ".25s";
+      const name = period + " app · " + (i + 1) + "s";
       expect((await screen.findByRole("button", { name })).getAttribute("aria-pressed")).toBe("true");
       expect(document.querySelectorAll(".st-orbit button")).toHaveLength(1);
       expect(screen.queryByRole("button", { name: "Editor · 30m" })).toBeNull();
@@ -411,5 +415,105 @@ describe("Screen Time", () => {
     expect(screen.getByRole("heading", { name: "屏幕时间" })).toBeTruthy();
     expect(button("暂停记录")).toBeTruthy();
     expect(button("数据与隐私")).toBeTruthy();
+  });
+
+  it("formats duration and exactUsage cleanly without fractional millisecond decimals or NaN", () => {
+    expect(duration(0, false)).toBe("0s");
+    expect(duration(0, true)).toBe("0 秒");
+    expect(duration(-500, false)).toBe("0s");
+    expect(duration(NaN, false)).toBe("0s");
+    expect(duration(Infinity, true)).toBe("0 秒");
+    expect(duration(0.5, false)).toBe("<1s");
+    expect(duration(999.9, true)).toBe("不到 1 秒");
+    expect(duration(59999, false)).toBe("59s");
+    expect(duration(3605123, false)).toBe("1h");
+    expect(duration(3605123, true)).toBe("1 小时");
+
+    expect(exactUsage(0, false)).toBe("0s");
+    expect(exactUsage(0, true)).toBe("0 秒");
+    expect(exactUsage(-100, true)).toBe("0 秒");
+    expect(exactUsage(NaN, false)).toBe("0s");
+    expect(exactUsage(Infinity, false)).toBe("0s");
+    expect(exactUsage(0.5, false)).toBe("<1s");
+    expect(exactUsage(999.9, true)).toBe("不到 1 秒");
+    expect(exactUsage(59999, false)).toBe("59s");
+    expect(exactUsage(3605123, false)).toBe("1h 5s");
+    expect(exactUsage(3605123, true)).toBe("1 小时 5 秒");
+  });
+
+  it("renders closed-app icons via appIconByName, falls back on decode error, and omits fractional decimals", async () => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const prevEnabled = ipc.enabled;
+    ipc.enabled = true;
+    const iconSpy = vi.spyOn(ipc, "appIconByName").mockResolvedValue({ status: "ok", dataUrl: png });
+
+    try {
+      api.report.mockResolvedValue(report({
+        rows: [
+          { date: day, hour: 9, app: "closed-app.exe", displayName: "Closed App", site: null, ms: 3605123 },
+          { date: day, hour: 10, app: "tiny-app.exe", displayName: "Tiny App", site: "sub.example", ms: 350.75 },
+        ],
+      }));
+      await show();
+
+      await waitFor(() => expect(iconSpy).toHaveBeenCalledWith("closed-app.exe", expect.any(Number)));
+      await waitFor(() => {
+        const img = document.querySelector(".st-apps img");
+        expect(img?.getAttribute("src")).toBe(png);
+      });
+
+      const appsRegion = screen.getByRole("region", { name: "Apps" });
+      const apps = within(appsRegion);
+      expect(apps.getByText("1h 5s")).toBeTruthy();
+      expect(apps.getByText("<1s")).toBeTruthy();
+      expect(appsRegion.textContent).not.toMatch(/\d+\.\d+/);
+      expect(document.body.textContent).not.toMatch(/\d+\.\d+/);
+
+      // Simulate image decode error on Ranking AppMark -> monogram fallback
+      const firstImg = document.querySelector(".st-apps img")!;
+      fireEvent.error(firstImg);
+      expect(document.querySelector(".st-apps .st-letter")?.getAttribute("data-initial")).toBe("C");
+
+      click("App cloud");
+      expect(button("Closed App · 1h 5s")).toBeTruthy();
+      expect(button("Tiny App · <1s")).toBeTruthy();
+    } finally {
+      ipc.enabled = prevEnabled;
+      iconSpy.mockRestore();
+    }
+  });
+
+  it("guards NaN, Infinity, and negative durations in UsageCalendar without emitting NaN attributes or warnings", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const badDays: [string, number][] = [
+      ["2024-03-01", NaN],
+      ["2024-03-02", Infinity],
+      ["2024-03-03", -500],
+      ["2024-03-04", 0],
+    ];
+
+    const enView = render(
+      <UsageCalendar period="month" start="2024-03-01" today="2024-03-31" days={badDays} zh={false} onDay={() => {}} />,
+    );
+    for (const dayIdx of ["0", "1", "2", "3"]) {
+      const cell = enView.container.querySelector(`[data-day="${dayIdx}"]`);
+      expect(cell?.getAttribute("data-level")).toBe("0");
+      expect(cell?.getAttribute("aria-label")).toContain("No record");
+      expect(cell?.getAttribute("aria-disabled")).toBe("true");
+    }
+    expect(enView.container.innerHTML).not.toContain("NaN");
+    enView.unmount();
+
+    const zhView = render(
+      <UsageCalendar period="month" start="2024-03-01" today="2024-03-31" days={badDays} zh={true} onDay={() => {}} />,
+    );
+    for (const dayIdx of ["0", "1", "2", "3"]) {
+      const cell = zhView.container.querySelector(`[data-day="${dayIdx}"]`);
+      expect(cell?.getAttribute("data-level")).toBe("0");
+      expect(cell?.getAttribute("aria-label")).toContain("无记录");
+    }
+    expect(zhView.container.innerHTML).not.toContain("NaN");
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 });

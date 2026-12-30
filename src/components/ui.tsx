@@ -346,6 +346,11 @@ export const HistoryPlot = memo(function HistoryPlot({
       aria-label={name ? t(name) : chartName(t, label, "chart.history")}
       style={{ height }}
     >
+      {height >= 48 && (
+        <g className="chart-grid" stroke="var(--line)" strokeWidth="1" vectorEffect="non-scaling-stroke">
+          <path d={[0, 1, 2, 3, 4].map((i) => `M0 ${((height * i) / 4).toFixed(1)}H${width}`).join("")} fill="none" />
+        </g>
+      )}
       {paths.envelope && <path d={paths.envelope} fill={color} opacity={0.1} />}
       {paths.area && <path d={paths.area} fill={color} opacity={0.18} />}
       {paths.line && (
@@ -378,7 +383,7 @@ export function CoreGrid({ values, units }: { values: number[]; units: UnitPrefs
           </div>
         </Hint>
       ))}
-      <p className="hint faint">
+      <p className="hint faint core-grid-caption">
         {t("cpu.perCoreAverage", {
           average: formatPercent(
             values.reduce((a, b) => a + b, 0) / Math.max(1, values.length),
@@ -761,6 +766,7 @@ const AppRow = memo(function AppRow({
         <span className="row-value num">{unreadable ? "—" : value}</span>
         {canQuit(app) && (
           <button
+            type="button"
             className="row-quit"
             tabIndex={-1}
             onClick={(event) => {
@@ -1080,9 +1086,11 @@ export function QuitDialog() {
           </DialogDescription>
           {/* The window titles are a detail, not the dialog's description: a dialog can only
               have one, and the description is the one a screen reader reads out. */}
-          <p className="mt-1.5 truncate text-[11.5px] text-ink-2">
-            {visibleWindowTitles(app).slice(0, 3).join(" · ")}
-          </p>
+          {visibleWindowTitles(app).length > 0 && (
+            <p className="mt-1.5 truncate text-[11.5px] text-ink-2">
+              {visibleWindowTitles(app).slice(0, 3).join(" · ")}
+            </p>
+          )}
         </DialogHeader>
         <DialogActions>
           {/* The safe action takes focus first, so Enter on an open dialog cancels it. */}
@@ -1135,7 +1143,7 @@ export function Toaster() {
               {toast.action.label}
             </Button>
           )}
-          <button className="toast-close" aria-label={t("action.dismiss")} onClick={() => dismissToast(toast.id)}>
+          <button type="button" className="toast-close" aria-label={t("action.dismiss")} onClick={() => dismissToast(toast.id)}>
             ×
           </button>
         </div>

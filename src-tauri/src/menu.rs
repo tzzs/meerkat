@@ -1,13 +1,16 @@
 //! Tray menu, and where the panel and the window open.
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+use tauri::webview::PageLoadEvent;
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewWindow, Wry,
+    AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Wry,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
 
@@ -34,6 +37,249 @@ pub fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         "settings" => show_main(app, Some("settings")),
         "quit" => app.exit(0),
         _ => {}
+    }
+}
+
+/// Lifecycle state for `"main"` and `"panel"` windows so async `WM_CLOSE` teardown never races
+/// with reopen requests or concurrent `WebviewWindowBuilder::build()` calls.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MainSlot {
+    pub closing: bool,
+    pub building: bool,
+    pub loaded: bool,
+    pub pending_open: Option<Option<String>>,
+    pub pending_navigate: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PanelSlot {
+    pub closing: bool,
+    pub building: bool,
+    pub pending_close: bool,
+    pub pending_open: Option<Rect>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct WindowLifecycle {
+    pub main: MainSlot,
+    pub panel: PanelSlot,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum MainOpenAction {
+    Proceed,
+    Deferred,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DestroyedAction {
+    None,
+    OpenMain(Option<String>),
+    OpenPanel(Rect),
+}
+
+impl WindowLifecycle {
+    pub fn begin_show_main(&mut self, dest: Option<&str>) -> MainOpenAction {
+        self.panel.pending_open = None;
+        if self.panel.building {
+            self.panel.pending_close = true;
+        }
+        if self.main.closing || self.main.building {
+            self.main.pending_open = Some(dest.map(str::to_string));
+            MainOpenAction::Deferred
+        } else {
+            MainOpenAction::Proceed
+        }
+    }
+
+    pub fn try_start_main_build(&mut self, dest: Option<&str>) -> bool {
+        if self.main.closing || self.main.building {
+            self.main.pending_open = Some(dest.map(str::to_string));
+            false
+        } else {
+            self.main.building = true;
+            self.main.loaded = false;
+            self.main.pending_navigate = None;
+            true
+        }
+    }
+
+    pub fn finish_main_build(&mut self, initial_dest: Option<&str>, ok: bool) -> Option<String> {
+        self.main.building = false;
+        let deferred = self.main.pending_open.take();
+        if !ok {
+            self.main.loaded = false;
+            self.main.pending_navigate = None;
+            return None;
+        }
+        if let Some(Some(next_dest)) = deferred {
+            if Some(next_dest.as_str()) != initial_dest {
+                if self.main.loaded {
+                    return Some(next_dest);
+                }
+                self.main.pending_navigate = Some(next_dest);
+            }
+        }
+        None
+    }
+
+    pub fn queue_or_emit_main_navigate(&mut self, dest: &str) -> Option<String> {
+        if self.main.loaded {
+            Some(dest.to_string())
+        } else {
+            self.main.pending_navigate = Some(dest.to_string());
+            None
+        }
+    }
+
+    pub fn on_main_page_loaded(&mut self) -> Option<String> {
+        self.main.loaded = true;
+        self.main.pending_navigate.take()
+    }
+
+    pub fn cancel_panel_reopen(&mut self) {
+        self.panel.pending_open = None;
+        if self.panel.building {
+            self.panel.pending_close = true;
+        }
+    }
+
+    pub fn toggle_panel_while_busy(&mut self, icon: Rect) -> bool {
+        if self.panel.closing {
+            if self.panel.pending_open.is_some() {
+                self.panel.pending_open = None;
+            } else {
+                self.panel.pending_open = Some(icon);
+            }
+            return true;
+        }
+        self.panel.building
+    }
+
+    pub fn try_start_panel_build(&mut self) -> bool {
+        if self.panel.closing || self.panel.building {
+            false
+        } else {
+            self.panel.building = true;
+            self.panel.pending_close = false;
+            true
+        }
+    }
+
+    pub fn finish_panel_build(&mut self) -> bool {
+        self.panel.building = false;
+        let cancel = self.panel.pending_close;
+        self.panel.pending_close = false;
+        cancel
+    }
+
+    pub fn try_mark_closing(&mut self, label: &str) -> bool {
+        match label {
+            "main" => {
+                if self.main.closing {
+                    false
+                } else {
+                    self.main.closing = true;
+                    true
+                }
+            }
+            "panel" => {
+                if self.panel.closing {
+                    false
+                } else {
+                    self.panel.closing = true;
+                    true
+                }
+            }
+            _ => false,
+        }
+    }
+
+    pub fn clear_closing(&mut self, label: &str) {
+        match label {
+            "main" => self.main.closing = false,
+            "panel" => self.panel.closing = false,
+            _ => {}
+        }
+    }
+
+    pub fn on_destroyed(&mut self, label: &str) -> DestroyedAction {
+        match label {
+            "main" => {
+                self.main.closing = false;
+                self.main.building = false;
+                self.main.loaded = false;
+                self.main.pending_navigate = None;
+                match self.main.pending_open.take() {
+                    Some(dest) => DestroyedAction::OpenMain(dest),
+                    None => DestroyedAction::None,
+                }
+            }
+            "panel" => {
+                self.panel.closing = false;
+                self.panel.building = false;
+                self.panel.pending_close = false;
+                match self.panel.pending_open.take() {
+                    Some(icon) => DestroyedAction::OpenPanel(icon),
+                    None => DestroyedAction::None,
+                }
+            }
+            _ => DestroyedAction::None,
+        }
+    }
+}
+
+/// Posts `work` onto the main thread event loop without re-entering synchronous Win32 menu,
+/// tray, or window event callbacks.
+fn post_to_main_thread(app: &AppHandle, work: impl FnOnce(AppHandle) + Send + 'static) {
+    let on_main = app
+        .try_state::<AppState>()
+        .is_some_and(|state| state.main_thread_id == std::thread::current().id());
+    let handle = app.clone();
+    if on_main {
+        let task_handle = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = task_handle.run_on_main_thread(move || work(handle));
+        });
+    } else {
+        let _ = app.run_on_main_thread(move || work(handle));
+    }
+}
+
+pub fn try_mark_closing(app: &AppHandle, label: &str) -> bool {
+    let Some(state) = app.try_state::<AppState>() else {
+        return true;
+    };
+    let mut lifecycle = state.window_lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+    lifecycle.try_mark_closing(label)
+}
+
+pub fn clear_closing(app: &AppHandle, label: &str) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let mut lifecycle = state.window_lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+        lifecycle.clear_closing(label);
+    }
+}
+
+pub fn on_window_destroyed(app: &AppHandle, label: &str) {
+    let action = if let Some(state) = app.try_state::<AppState>() {
+        let mut lifecycle = state.window_lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+        lifecycle.on_destroyed(label)
+    } else {
+        DestroyedAction::None
+    };
+    match action {
+        DestroyedAction::None => {}
+        DestroyedAction::OpenMain(dest) => {
+            post_to_main_thread(app, move |handle| {
+                show_main_on_main(&handle, dest.as_deref());
+            });
+        }
+        DestroyedAction::OpenPanel(icon) => {
+            post_to_main_thread(app, move |handle| {
+                open_panel_on_main(&handle, icon);
+            });
+        }
     }
 }
 
@@ -253,14 +499,104 @@ fn apply_rect(panel: &WebviewWindow, rect: Rect) {
     }
 }
 
-/// Opens the panel next to the icon that was clicked, or closes it if it is open.
+/// Destroys the panel WebView so zero WebView2 memory stays resident in the background.
+pub fn close_panel(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.panel_pinned.store(false, Ordering::Relaxed);
+        state
+            .window_lifecycle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .cancel_panel_reopen();
+    }
+    post_to_main_thread(app, |handle| {
+        close_panel_on_main(&handle);
+    });
+}
+
+fn close_panel_on_main(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.panel_pinned.store(false, Ordering::Relaxed);
+        state
+            .window_lifecycle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .cancel_panel_reopen();
+    }
+    if let Some(panel) = app.get_webview_window("panel") {
+        if try_mark_closing(app, "panel") {
+            if panel.close().is_err() {
+                clear_closing(app, "panel");
+            }
+        }
+    }
+    crate::ipc::refresh_visibility(app);
+}
+
+fn encode_query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                use std::fmt::Write;
+                let _ = write!(&mut out, "%{byte:02X}");
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn cold_launch_dest_script(dest: &str) -> String {
+    let json = serde_json::to_string(dest)
+        .unwrap_or_else(|_| "\"\"".to_string())
+        .replace('<', "\\u003c");
+    format!("window.__MEERKAT_DEST__ = {json};")
+}
+
+/// Opens the panel next to the icon that was clicked (creating its WebView on demand),
+/// or closes & destroys it if it is already open.
 fn toggle_panel(app: &AppHandle, icon: Rect) {
-    let Some(panel) = app.get_webview_window("panel") else {
+    post_to_main_thread(app, move |handle| {
+        toggle_panel_on_main(&handle, icon);
+    });
+}
+
+fn toggle_panel_on_main(app: &AppHandle, icon: Rect) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let handled = state
+            .window_lifecycle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .toggle_panel_while_busy(icon);
+        if handled {
+            return;
+        }
+    }
+    if app.get_webview_window("panel").is_some() {
+        close_panel_on_main(app);
         return;
-    };
-    if panel.is_visible().unwrap_or(false) {
-        let _ = panel.hide();
-        crate::ipc::refresh_visibility(app);
+    }
+    open_panel_on_main(app, icon);
+}
+
+fn open_panel_on_main(app: &AppHandle, icon: Rect) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let mut lifecycle = state.window_lifecycle.lock().unwrap_or_else(|p| p.into_inner());
+        if !lifecycle.try_start_panel_build() {
+            return;
+        }
+    }
+    if app.get_webview_window("panel").is_some() {
+        if let Some(state) = app.try_state::<AppState>() {
+            state
+                .window_lifecycle
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .finish_panel_build();
+        }
         return;
     }
 
@@ -275,16 +611,50 @@ fn toggle_panel(app: &AppHandle, icon: Rect) {
     let logical = app
         .try_state::<AppState>()
         .and_then(|state| {
+            state.panel_pinned.store(false, Ordering::Relaxed);
             *state.panel_anchor.lock().unwrap_or_else(|p| p.into_inner()) = Some(anchor);
             *state.panel_size.lock().unwrap_or_else(|p| p.into_inner())
         })
-        .or_else(|| {
-            let size = panel.outer_size().ok()?;
-            Some(((size.width as f64 / scale).round() as u32, (size.height as f64 / scale).round() as u32))
-        })
         .unwrap_or((400, 580));
-    apply_rect(&panel, anchor.panel_rect(logical));
 
+    let built = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App(PathBuf::from("panel.html")))
+        .title("Meerkat Panel")
+        .inner_size(logical.0 as f64, logical.1 as f64)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(false)
+        .build();
+
+    let cancel = app
+        .try_state::<AppState>()
+        .is_some_and(|state| {
+            state
+                .window_lifecycle
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .finish_panel_build()
+        });
+
+    let Ok(panel) = built else {
+        crate::diag::warn("panel: failed to build webview window on demand");
+        return;
+    };
+
+    if cancel {
+        if try_mark_closing(app, "panel") {
+            if panel.close().is_err() {
+                clear_closing(app, "panel");
+            }
+        }
+        crate::ipc::refresh_visibility(app);
+        return;
+    }
+
+    apply_rect(&panel, anchor.panel_rect(logical));
     let _ = panel.show();
     let _ = panel.set_focus();
     let _ = app.emit_to("panel", "panel-shown", ());
@@ -311,20 +681,118 @@ pub fn resize_panel(app: &AppHandle, state: &AppState, width: u32, height: u32) 
     }
 }
 
-/// Brings the main window up, optionally on one of its pages. Every way in (the tray menu, a
-/// second launch, a toast) comes through here; "window-shown" is not sent from here but by
-/// `refresh_visibility`, which sees the window go from hidden or minimised to shown no matter
-/// who showed it, so un-minimising from the taskbar is covered too.
+/// Brings the main window up, creating its WebView on demand if it was closed to the tray.
+/// Every way in (the tray menu, a second launch, a toast, the panel) comes through here.
 pub fn show_main(app: &AppHandle, destination: Option<&str>) {
-    if let Some(panel) = app.get_webview_window("panel") {
-        let _ = panel.hide();
+    let dest_owned = destination.map(str::to_string);
+    post_to_main_thread(app, move |handle| {
+        show_main_on_main(&handle, dest_owned.as_deref());
+    });
+}
+
+fn show_main_on_main(app: &AppHandle, destination: Option<&str>) {
+    close_panel_on_main(app);
+
+    if let Some(state) = app.try_state::<AppState>() {
+        let action = state
+            .window_lifecycle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .begin_show_main(destination);
+        if action == MainOpenAction::Deferred {
+            return;
+        }
     }
+
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
         if let Some(destination) = destination {
-            let _ = app.emit_to("main", "navigate", destination);
+            let emit_now = match app.try_state::<AppState>() {
+                Some(state) => state
+                    .window_lifecycle
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .queue_or_emit_main_navigate(destination),
+                None => Some(destination.to_string()),
+            };
+            if let Some(dest) = emit_now {
+                let _ = app.emit_to("main", "navigate", dest);
+            }
+        }
+        crate::ipc::refresh_visibility(app);
+        return;
+    }
+
+    if let Some(state) = app.try_state::<AppState>() {
+        let started = state
+            .window_lifecycle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .try_start_main_build(destination);
+        if !started {
+            return;
+        }
+    }
+
+    let clean_dest = destination.filter(|d| !d.is_empty());
+    let url = match clean_dest {
+        Some(dest) => format!("index.html?dest={}", encode_query_value(dest)),
+        None => "index.html".to_string(),
+    };
+    let show_in_taskbar = app
+        .try_state::<AppState>()
+        .map(|state| state.settings.get().show_in_taskbar)
+        .unwrap_or(false);
+
+    let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(PathBuf::from(url)))
+        .title("Meerkat")
+        .decorations(false)
+        .inner_size(1120.0, 740.0)
+        .min_inner_size(880.0, 560.0)
+        .center()
+        .resizable(true)
+        .skip_taskbar(!show_in_taskbar)
+        .visible(true)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                let app = window.app_handle();
+                let pending = app.try_state::<AppState>().and_then(|state| {
+                    state
+                        .window_lifecycle
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .on_main_page_loaded()
+                });
+                if let Some(dest) = pending {
+                    let _ = app.emit_to("main", "navigate", dest);
+                }
+            }
+        });
+    if let Some(dest) = clean_dest {
+        builder = builder.initialization_script(cold_launch_dest_script(dest));
+    }
+
+    let built = builder.build();
+    let ok = built.is_ok();
+    let immediate_navigate = app.try_state::<AppState>().and_then(|state| {
+        state
+            .window_lifecycle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .finish_main_build(destination, ok)
+    });
+
+    match built {
+        Ok(window) => {
+            let _ = window.set_focus();
+            if let Some(next_dest) = immediate_navigate {
+                let _ = app.emit_to("main", "navigate", next_dest);
+            }
+        }
+        Err(error) => {
+            crate::diag::warn(format!("main window: failed to build on demand: {error}"));
         }
     }
     crate::ipc::refresh_visibility(app);
@@ -486,5 +954,81 @@ mod tests {
         assert!(!is_close_click(5_000, 5_300), "a later click is a new click");
         assert!(!is_close_click(5_000, 60_000));
         assert!(is_close_click(5_000, 4_000), "a clock that did not advance is still the same click");
+    }
+
+    #[test]
+    fn encode_query_value_escapes_reserved_and_non_ascii_bytes() {
+        assert_eq!(encode_query_value("settings"), "settings");
+        assert_eq!(encode_query_value("app:code.exe"), "app%3Acode.exe");
+        assert_eq!(
+            encode_query_value(r"quit:C:\Program Files\App\app.exe&x=1"),
+            "quit%3AC%3A%5CProgram%20Files%5CApp%5Capp.exe%26x%3D1"
+        );
+        assert_eq!(encode_query_value("unreserved-_.~AZ09"), "unreserved-_.~AZ09");
+    }
+
+    #[test]
+    fn cold_launch_dest_script_serializes_safely() {
+        assert_eq!(
+            cold_launch_dest_script("settings"),
+            "window.__MEERKAT_DEST__ = \"settings\";"
+        );
+        assert_eq!(
+            cold_launch_dest_script(r#"quit:C:\app"test"</script>"#),
+            r#"window.__MEERKAT_DEST__ = "quit:C:\\app\"test\"\u003c/script>";"#
+        );
+    }
+
+    #[test]
+    fn window_lifecycle_defers_reopen_while_closing_and_replays_on_destroyed() {
+        let mut lc = WindowLifecycle::default();
+        assert!(lc.try_mark_closing("main"));
+        assert!(!lc.try_mark_closing("main"), "idempotent while already closing");
+
+        assert_eq!(lc.begin_show_main(Some("overview")), MainOpenAction::Deferred);
+        assert_eq!(lc.begin_show_main(Some("settings")), MainOpenAction::Deferred);
+        assert_eq!(
+            lc.on_destroyed("main"),
+            DestroyedAction::OpenMain(Some("settings".into())),
+            "latest destination wins once destruction finishes"
+        );
+        assert!(!lc.main.closing);
+        assert_eq!(lc.on_destroyed("main"), DestroyedAction::None);
+    }
+
+    #[test]
+    fn window_lifecycle_prevents_concurrent_main_build_and_cancels_panel_during_show_main() {
+        let mut lc = WindowLifecycle::default();
+        let icon = rect(100, 100, 24, 24);
+
+        assert!(lc.try_start_panel_build());
+        assert_eq!(lc.begin_show_main(Some("startup")), MainOpenAction::Proceed);
+        assert!(lc.panel.pending_close, "opening main cancels in-flight panel build");
+        assert!(lc.finish_panel_build());
+
+        assert!(lc.try_start_main_build(Some("startup")));
+        assert!(!lc.try_start_main_build(Some("settings")), "cannot build twice concurrently");
+        assert_eq!(
+            lc.finish_main_build(Some("startup"), true),
+            None,
+            "deferred navigate waits until PageLoadEvent::Finished before emitting"
+        );
+        assert_eq!(lc.main.pending_navigate.as_deref(), Some("settings"));
+        // Another show_main while still loading updates pending_navigate without dropping.
+        assert_eq!(lc.queue_or_emit_main_navigate("tools"), None);
+        assert_eq!(lc.on_main_page_loaded(), Some("tools".into()));
+        // Once loaded, subsequent navigation emits immediately.
+        assert_eq!(lc.queue_or_emit_main_navigate("overview"), Some("overview".into()));
+
+        // Toggle panel while closing queues reopen, and a second toggle cancels it.
+        assert!(lc.try_mark_closing("panel"));
+        assert!(lc.toggle_panel_while_busy(icon));
+        assert_eq!(lc.panel.pending_open, Some(icon));
+        assert!(lc.toggle_panel_while_busy(icon));
+        assert_eq!(lc.panel.pending_open, None);
+
+        assert!(lc.toggle_panel_while_busy(icon));
+        assert_eq!(lc.on_destroyed("panel"), DestroyedAction::OpenPanel(icon));
+        assert!(!lc.panel.closing);
     }
 }

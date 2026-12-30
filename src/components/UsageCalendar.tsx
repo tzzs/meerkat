@@ -36,7 +36,8 @@ function calendar({ period, start, today, days, zh }: Omit<Props, "onDay">) {
   while (date.getUTCFullYear() === year && (!monthly || date.getUTCMonth() === month)) {
     const iso = date.toISOString().slice(0, 10);
     const future = iso > today;
-    const ms = future ? 0 : totals.get(iso) ?? 0;
+    const rawMs = totals.get(iso) ?? 0;
+    const ms = future || !Number.isFinite(rawMs) || rawMs <= 0 ? 0 : rawMs;
     const level = future ? "future" : ms <= 0 ? 0 : Math.min(5, 1 + Math.floor(ms / (2 * hour)));
     const reading = future ? (zh ? "未来" : "Future") : ms > 0 ? duration(ms, zh) : (zh ? "无记录" : "No record");
     const index = cells.length;
