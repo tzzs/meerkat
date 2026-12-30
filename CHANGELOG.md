@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.5.0](https://github.com/tzzs/meerkat/compare/meerkat-v0.4.1...meerkat-v0.5.0) (2026-12-31)
+
+
+### Features
+
+* redesign application UI across all views with isolated overview metric cards and charts, grouped settings, and refined Screen Time/Tools layouts ([808e0ae](https://github.com/tzzs/meerkat/commit/808e0ae))
+* redesign left sidebar with direct tool navigation entries, live CPU/Memory pulse card, and expanded/compact/hidden mode toggle (`Ctrl+B`) ([808e0ae](https://github.com/tzzs/meerkat/commit/808e0ae))
+* restore Memory usage distribution treemap (`AppTreemap`) in the Memory tab ([808e0ae](https://github.com/tzzs/meerkat/commit/808e0ae))
+
+
+### Bug Fixes
+
+* resolve Screen Time app icons from running apps, recent app history, and persistent disk icon cache (`app-icons-index.json`) ([808e0ae](https://github.com/tzzs/meerkat/commit/808e0ae))
+* format Screen Time app durations as whole seconds without fractional milliseconds ([808e0ae](https://github.com/tzzs/meerkat/commit/808e0ae))
+* harden Temperature & Fans (`ThermalReadings` / `BatteryTab`) against malformed or incomplete sensor payloads ([808e0ae](https://github.com/tzzs/meerkat/commit/808e0ae))
+
+
+### Performance Improvements
+
+* create main and tray panel WebView2 windows on demand and destroy them when closed/blurred so Meerkat holds zero WebView2 processes in the background ([808e0ae](https://github.com/tzzs/meerkat/commit/808e0ae))
+
 ## [0.4.1](https://github.com/tzzs/meerkat/compare/meerkat-v0.4.0...meerkat-v0.4.1) (2026-12-28)
 
 
