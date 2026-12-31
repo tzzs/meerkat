@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/tzzs/meerkat/compare/meerkat-v0.5.1...meerkat-v0.5.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* align Worth a look insight rows, repeat badges, and inline dismiss button ([405a908](https://github.com/tzzs/meerkat/commit/405a908))
+
 ## [0.5.1](https://github.com/tzzs/meerkat/compare/meerkat-v0.5.0...meerkat-v0.5.1) (2026-12-31)
 
 
