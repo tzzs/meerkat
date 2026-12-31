@@ -43,4 +43,24 @@ describe("squarify", () => {
     const largest = rects[0];
     expect(Math.abs(area(largest) - 0.5)).toBeLessThan(1e-9);
   });
+
+  it("preserves caller order and keeps a large trailing aggregate at the bottom-right when preserveOrder is true", () => {
+    // Largest individual item (30) stays at (0, 0) even when the trailing remainder (50) is larger.
+    const rects = squarify([30, 20, 50], { aspectRatio: 4, preserveOrder: true });
+    expect(rects[0].x).toBeCloseTo(0, 9);
+    expect(rects[0].y).toBeCloseTo(0, 9);
+    expect(rects[2].x + rects[2].w).toBeCloseTo(1, 9);
+    expect(rects[2].y + rects[2].h).toBeCloseTo(1, 9);
+    expect(rects[2].x).toBeGreaterThan(rects[0].x);
+    expect(rects.reduce((sum, r) => sum + area(r), 0)).toBeCloseTo(1, 9);
+  });
+
+  it("adjusts strip orientation to real container aspectRatio so wide banners avoid flat ribbons", () => {
+    const rects = squarify([4, 3, 2, 1], { aspectRatio: 4 });
+    expect(rects.reduce((sum, r) => sum + area(r), 0)).toBeCloseTo(1, 9);
+    // In a 4:1 banner, the largest item (40%) fills full height on the left (w = 0.4, h = 1.0)
+    // so in pixels (1200x300) it is 480x300 rather than a 1200x120 banner.
+    expect(rects[0].w).toBeCloseTo(0.4, 9);
+    expect(rects[0].h).toBeCloseTo(1, 9);
+  });
 });

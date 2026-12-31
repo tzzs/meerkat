@@ -1,10 +1,10 @@
 import { squarify, type Rect } from "./storage";
 import type { AppInfo } from "./types";
 
-/** Enough boxes to name the programs people recognise without the tail turning into slivers. */
-export const MAX_BOXES = 20;
-/** Below this share of the measured total an app is folded into the "other" box. */
-export const MIN_SHARE = 0.005;
+/** WizTree-style high-density tiling: show up to 80 individual apps directly before folding tiny remainders. */
+export const MAX_BOXES = 80;
+/** Below this share of the measured total (~0.12%) an app is folded into the bottom-right "other" tail. */
+export const MIN_SHARE = 0.0012;
 
 export type TreemapBox =
   | { kind: "app"; value: number; share: number; rect: Rect; app: AppInfo }
@@ -16,11 +16,20 @@ export interface TreemapData {
 }
 
 /**
- * The apps, as boxes sized by whatever `valueOf` measures. The biggest few are named; everything
- * below `MIN_SHARE`, and anything past `MAX_BOXES`, is folded into one box so the map still covers
- * every byte and every percent Meerkat measured.
+ * WizTree-style treemap of apps sized by whatever `valueOf` measures:
+ * - The single largest app always starts at the top-left corner, flowing strictly descending toward
+ *   the bottom-right.
+ * - Up to `MAX_BOXES` apps clearing `MIN_SHARE` are drawn directly as individual tiles so the map
+ *   exposes what is actually using memory/CPU rather than hiding hundreds of apps in one slab.
+ * - Any remaining tiny tail is folded into one "other" tile pinned at the bottom-right corner
+ *   (`preserveOrder: true`), never hijacking the top-left even when the tail's sum exceeds the
+ *   largest single app.
  */
-export function treemap(apps: readonly AppInfo[], valueOf: (app: AppInfo) => number): TreemapData {
+export function treemap(
+  apps: readonly AppInfo[],
+  valueOf: (app: AppInfo) => number,
+  aspectRatio = 1,
+): TreemapData {
   // Read through `valueOf` once per app: a comparator would call it O(n log n) times.
   const measured = apps
     .map((app) => ({ app, value: valueOf(app) }))
@@ -39,7 +48,10 @@ export function treemap(apps: readonly AppInfo[], valueOf: (app: AppInfo) => num
 
   const namedValues = named.map((entry) => entry.value);
   const otherValue = folded.reduce((sum, entry) => sum + entry.value, 0);
-  const rects = squarify(folded.length > 0 ? [...namedValues, otherValue] : namedValues);
+  const rects = squarify(folded.length > 0 ? [...namedValues, otherValue] : namedValues, {
+    aspectRatio,
+    preserveOrder: true,
+  });
 
   const boxes: TreemapBox[] = named.map((entry, i) => ({
     kind: "app",

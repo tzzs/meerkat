@@ -6,16 +6,27 @@ export interface Rect {
   h: number;
 }
 
+export interface SquarifyOptions {
+  /** Container width / height so laid-out rectangles stay square-ish in real pixels. Defaults to 1. */
+  aspectRatio?: number;
+  /** Keep caller order (e.g. descending apps with an aggregate tail pinned to the bottom-right). */
+  preserveOrder?: boolean;
+}
+
 /**
  * A squarified treemap: `values` as areas, tiled into a 1×1 box. Rectangles are laid out along
  * the shortest side of what remains, and a new row starts when adding the next value would make
  * the row's aspect ratios worse — so a set of roughly equal values draws as a grid rather than a
  * fan of slivers, and every rectangle's area stays proportional to its value.
  *
+ * When `aspectRatio` (`width / height`) is given, strip orientation and aspect-ratio scoring run
+ * in `[0, aspectRatio] × [0, 1]` before normalizing back to `[0, 1] × [0, 1]`, preventing wide
+ * containers from stretching tiles into thin horizontal ribbons.
+ *
  * The values need not sum to any particular number: each is scaled by the total, so the whole
  * box is always filled. A value that is not positive draws no rectangle (area 0).
  */
-export function squarify(values: readonly number[]): Rect[] {
+export function squarify(values: readonly number[], options?: SquarifyOptions): Rect[] {
   const n = values.length;
   const out: Rect[] = new Array(n);
   if (n === 0) return out;
@@ -23,14 +34,19 @@ export function squarify(values: readonly number[]): Rect[] {
   const total = values.reduce((sum, value) => sum + value, 0);
   if (!(total > 0)) return values.map(() => ({ x: 0, y: 0, w: 0, h: 0 }));
 
-  const items = values
-    .map((value, i) => ({ area: value / total, i }))
-    .sort((a, b) => b.area - a.area || a.i - b.i);
+  const rawRatio = options?.aspectRatio;
+  const aspect = typeof rawRatio === "number" && Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : 1;
+  const preserveOrder = options?.preserveOrder === true;
 
-  // The part of the 1×1 box still to be filled.
+  const items = values.map((value, i) => ({ area: (value / total) * aspect, i }));
+  if (!preserveOrder) {
+    items.sort((a, b) => b.area - a.area || a.i - b.i);
+  }
+
+  // The part of the `aspect × 1` box still to be filled.
   let x = 0;
   let y = 0;
-  let w = 1;
+  let w = aspect;
   let h = 1;
 
   // Places one row — items `from..to` — as a strip along the current shorter side, and shrinks
@@ -44,7 +60,7 @@ export function squarify(values: readonly number[]): Rect[] {
       let cursor = y;
       for (let i = from; i < to; i++) {
         const length = rowArea <= 0 ? 0 : (items[i].area / rowArea) * h;
-        out[items[i].i] = { x, y: cursor, w: thickness, h: length };
+        out[items[i].i] = { x: x / aspect, y: cursor, w: thickness / aspect, h: length };
         cursor += length;
       }
       x += thickness;
@@ -55,7 +71,7 @@ export function squarify(values: readonly number[]): Rect[] {
       let cursor = x;
       for (let i = from; i < to; i++) {
         const length = rowArea <= 0 ? 0 : (items[i].area / rowArea) * w;
-        out[items[i].i] = { x: cursor, y, w: length, h: thickness };
+        out[items[i].i] = { x: cursor / aspect, y, w: length / aspect, h: thickness };
         cursor += length;
       }
       y += thickness;

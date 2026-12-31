@@ -25,15 +25,21 @@ describe("treemap", () => {
     expect(map.mappedValue).toBe(100);
   });
 
-  it("names MAX_BOXES apps and folds the rest into one box", () => {
-    const map = memory(Array.from({ length: 30 }, (_, i) => app(`app${i}`, 1000)));
+  it("names MAX_BOXES apps and folds the rest into one box pinned at the bottom-right", () => {
+    const totalApps = MAX_BOXES + 10;
+    const map = memory(Array.from({ length: totalApps }, (_, i) => app(`app${i}`, 1000)));
     expect(appBoxes(map.boxes)).toHaveLength(MAX_BOXES);
     const other = map.boxes.find((box) => box.kind === "other");
     expect(other?.kind).toBe("other");
     if (other?.kind !== "other") throw new Error("no other box");
-    expect(other.apps).toHaveLength(30 - MAX_BOXES);
-    expect(other.value).toBe((30 - MAX_BOXES) * 1000);
+    expect(other.apps).toHaveLength(10);
+    expect(other.value).toBe(10 * 1000);
     expect(map.boxes.reduce((sum, box) => sum + box.value, 0)).toBe(map.mappedValue);
+    // Largest app starts at top-left; "other" stays at the bottom-right tail.
+    expect(map.boxes[0].rect.x).toBeCloseTo(0, 9);
+    expect(map.boxes[0].rect.y).toBeCloseTo(0, 9);
+    expect(other.rect.x + other.rect.w).toBeCloseTo(1, 9);
+    expect(other.rect.y + other.rect.h).toBeCloseTo(1, 9);
   });
 
   it("folds an app below MIN_SHARE instead of drawing a sliver", () => {
@@ -48,11 +54,12 @@ describe("treemap", () => {
   });
 
   it("keeps the folded apps on the other box, so the next level is the same apps", () => {
-    const apps = Array.from({ length: 30 }, (_, i) => app(`app${i}`, 1000));
+    const totalApps = MAX_BOXES + 10;
+    const apps = Array.from({ length: totalApps }, (_, i) => app(`app${i}`, 1000));
     const map = memory(apps);
     const other = map.boxes.find((box) => box.kind === "other");
     if (other?.kind !== "other") throw new Error("no other box");
-    expect(other.apps).toHaveLength(30 - MAX_BOXES);
+    expect(other.apps).toHaveLength(10);
     expect(other.apps.reduce((sum, entry) => sum + entry.memoryBytes, 0)).toBe(other.value);
     const next = memory(other.apps);
     expect(next.mappedValue).toBe(other.value);
@@ -85,24 +92,41 @@ describe("treemap", () => {
   });
 
   it("keeps the largest app when every app is below MIN_SHARE", () => {
-    const map = memory(Array.from({ length: 300 }, (_, i) => app(`app${i}`, 1000)));
+    const map = memory(Array.from({ length: 1000 }, (_, i) => app(`app${i}`, 1000)));
     expect(appBoxes(map.boxes)).toHaveLength(1);
     expect(appBoxes(map.boxes)[0].app.key).toBe("app0");
+    // Even when "other" is 999x larger than app0, app0 still starts at top-left (0, 0).
+    expect(appBoxes(map.boxes)[0].rect.x).toBeCloseTo(0, 9);
+    expect(appBoxes(map.boxes)[0].rect.y).toBeCloseTo(0, 9);
     const other = map.boxes.find((box) => box.kind === "other");
     expect(other?.kind).toBe("other");
     if (other?.kind !== "other") throw new Error("no other box");
-    expect(other.apps).toHaveLength(299);
-    expect(other.value).toBe(299_000);
+    expect(other.apps).toHaveLength(999);
+    expect(other.value).toBe(999_000);
+    expect(other.rect.x + other.rect.w).toBeCloseTo(1, 9);
+    expect(other.rect.y + other.rect.h).toBeCloseTo(1, 9);
   });
 
-  it("leaves every named box readable on a 200-app machine", () => {
-    const apps = Array.from({ length: 200 }, (_, i) =>
-      i < 20 ? app(`top${i}`, Math.round(1e9 * 0.87 ** i)) : app(`tail${i}`, 10_000_000),
-    );
-    const named = appBoxes(memory(apps).boxes);
-    expect(named).toHaveLength(MAX_BOXES);
-    for (const box of named) {
-      expect(Math.min(box.rect.w * 700, box.rect.h * 240)).toBeGreaterThanOrEqual(12);
+  it("places the single largest app at top-left even when the folded tail exceeds it, and tiles WizTree-style at wide aspect ratios", () => {
+    const apps = [
+      app("powershell", 3_820_000_000),
+      app("webview2", 2_550_000_000),
+      app("chrome", 2_170_000_000),
+      ...Array.from({ length: 220 }, (_, i) => app(`bg${i}`, 20_000_000)),
+    ];
+    const map = treemap(apps, (entry) => entry.memoryBytes, 4);
+    expect(map.boxes[0].kind).toBe("app");
+    if (map.boxes[0].kind === "app") {
+      expect(map.boxes[0].app.key).toBe("powershell");
+    }
+    expect(map.boxes[0].rect.x).toBeCloseTo(0, 9);
+    expect(map.boxes[0].rect.y).toBeCloseTo(0, 9);
+    const other = map.boxes.find((box) => box.kind === "other");
+    expect(other).toBeTruthy();
+    if (other) {
+      expect(other.rect.x).toBeGreaterThan(0.5);
+      expect(other.rect.x + other.rect.w).toBeCloseTo(1, 9);
+      expect(other.rect.y + other.rect.h).toBeCloseTo(1, 9);
     }
   });
 

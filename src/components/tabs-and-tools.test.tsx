@@ -675,16 +675,16 @@ describe("MemoryTab AppTreemap behavior", () => {
     );
   });
 
-  it("groups >20 or tiny apps into Everything else, supports double-click/Enter/Space drill-down, and returns via Back", async () => {
-    const apps: AppInfo[] = Array.from({ length: 22 }, (_, i) =>
+  it("groups >80 or tiny apps into Everything else at the tail, supports click/double-click/Enter/Space drill-down, updates hover inspector, and returns via Back", async () => {
+    const apps: AppInfo[] = Array.from({ length: 82 }, (_, i) =>
       makeApp({
         key: `c:\\apps\\app-${i}.exe`,
         name: `App ${String(i).padStart(2, "0")}`,
         exePath: `C:\\apps\\app-${i}.exe`,
-        memoryBytes: i < 20 ? (30 - i) * 100_000_000 : 200_000_000,
+        memoryBytes: i < 80 ? (100 - i) * 100_000_000 : 1_000_000_000,
       }),
     );
-    // Add an app well below MIN_SHARE (0.5%) of the top-level total (~40.4 GB) that clears MIN_SHARE inside the drilled level.
+    // Add an app well below MIN_SHARE (0.12%) of the top-level total (~484 GB) that clears MIN_SHARE inside the drilled level.
     apps.push(
       makeApp({
         key: "c:\\apps\\tiny.exe",
@@ -703,15 +703,19 @@ describe("MemoryTab AppTreemap behavior", () => {
     );
 
     const map = await screen.findByRole("group", { name: "Memory map" });
-    // 20 named app boxes + 1 "Everything else" box.
-    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(20);
+    // 80 named app boxes + 1 "Everything else" box.
+    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(80);
     const otherBox = () => map.querySelector<HTMLElement>(".treemap-box.other")!;
     expect(otherBox()).not.toBeNull();
     expect(otherBox().getAttribute("aria-label")).toContain("Everything else");
     expect(otherBox().getAttribute("aria-label")).toContain("3 apps");
 
-    // 1. Double-click drills into "Everything else".
-    fireEvent.doubleClick(otherBox());
+    // Hovering updates the live inspector bar.
+    fireEvent.pointerEnter(otherBox());
+    expect(document.querySelector(".app-map-inspector")?.textContent).toContain("Everything else");
+
+    // 1. Single-click drills into "Everything else".
+    fireEvent.click(otherBox());
     expect(await screen.findByRole("button", { name: "Back" })).toBeTruthy();
     expect(map.querySelectorAll("button.treemap-box")).toHaveLength(3);
     expect(within(map).getByRole("button", { name: /Tiny Daemon/ })).toBeTruthy();
@@ -723,16 +727,23 @@ describe("MemoryTab AppTreemap behavior", () => {
     // Back returns to top-level view.
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(20);
+    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(80);
 
-    // 2. Enter drills down, then Back returns.
+    // 2. Double-click drills down, then Back returns.
+    fireEvent.doubleClick(otherBox());
+    expect(await screen.findByRole("button", { name: "Back" })).toBeTruthy();
+    expect(map.querySelectorAll("button.treemap-box")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+
+    // 3. Enter drills down, then Back returns.
     fireEvent.keyDown(otherBox(), { key: "Enter" });
     expect(await screen.findByRole("button", { name: "Back" })).toBeTruthy();
     expect(map.querySelectorAll("button.treemap-box")).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
 
-    // 3. Space drills down, then Back returns.
+    // 4. Space drills down, then Back returns.
     fireEvent.keyDown(otherBox(), { key: " " });
     expect(await screen.findByRole("button", { name: "Back" })).toBeTruthy();
     expect(map.querySelectorAll("button.treemap-box")).toHaveLength(3);
