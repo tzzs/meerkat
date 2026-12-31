@@ -47,9 +47,49 @@
   border-radius: var(--r-row);
   transition: background var(--t-fast);
 }
-/* An insight has no meter and no value, so it does not use the application row's columns. */
+/* An insight has no meter and no value, so it uses 3 tracks: dot, main text, and trailing actions. */
+.insight-rows {
+  display: flex;
+  flex-direction: column;
+}
 .insight-row {
-  grid-template-columns: 10px minmax(0, 1fr) 22px;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  position: relative;
+  min-height: 48px;
+}
+.insight-row:not(:last-child):not(:hover):not(:focus-within)::after {
+  content: "";
+  position: absolute;
+  left: var(--sp-3);
+  right: var(--sp-3);
+  bottom: 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.insight-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  flex: none;
+}
+.insight-repeat {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.insight-row .row-quit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+.insight-more {
+  margin-top: var(--sp-2);
 }
 
 .row:hover {
@@ -128,6 +168,7 @@
 }
 .row:hover .row-quit,
 .row:focus-visible .row-quit,
+.insight-row:focus-within .row-quit,
 .row-quit:hover,
 .row-quit:focus-visible {
   opacity: 1;

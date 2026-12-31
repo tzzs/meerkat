@@ -405,6 +405,8 @@ const zh: Record<Key, string> = {
   "alert.lastSeen": "最近一次 {when}",
   "alert.busiest": "当时最忙：{name}",
   "overview.worthALookEmpty": "最近没有异常的应用。",
+  "overview.worthALookMore": "显示全部 {count} 项",
+  "overview.worthALookLess": "收起",
   "overview.runawayHelp": "看起来卡住的开发进程：核心被长时间占满、项目文件夹已不存在的服务、或仍在攀升的内存。这里只列出它们；结束进程仍在其详情里操作。",
   "overview.runawayEmpty": "没有看起来卡住的开发进程。",
   "runaway.cpuSustained": "占满一个核心达 {duration}",

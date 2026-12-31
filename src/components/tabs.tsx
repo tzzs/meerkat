@@ -2094,6 +2094,8 @@ function RunawayCard({
   );
 }
 
+const INSIGHTS_SHOWN = 12;
+
 function InsightRows({
   insights,
   onDismiss,
@@ -2102,7 +2104,9 @@ function InsightRows({
   onDismiss: (id: string) => void;
 }) {
   const { snapshot, t, units, settings, openDetail } = useStore();
+  const [expanded, setExpanded] = useState(false);
   const a = settings.alerts;
+  const shown = expanded ? insights : insights.slice(0, INSIGHTS_SHOWN);
   // A figure that is not a number is a dash: an old record can carry one, and "0%" would be a
   // reading nobody took.
   const share = (percent: number) => {
@@ -2144,54 +2148,84 @@ function InsightRows({
         ? null
         : t("alert.for", { duration: formatDuration(insight.sustainedSeconds, units.locale, { short: true }) }),
       t("alert.lastSeen", { when: ago(insight.atMs, t) }),
-      insight.kind === "heat" ? t("alert.busiest", { name: insight.appName }) : null,
+      insight.kind === "heat" && insight.appName.trim() ? t("alert.busiest", { name: insight.appName }) : null,
     ]
       .filter(Boolean)
       .join(" · ");
   return (
-    <div className="rows">
-      {insights.map((insight) => {
-        const live = snapshot?.apps.find((a) => a.key === insight.appKey) ?? null;
-        const seed = live ? { key: live.key, name: live.name, exePath: live.exePath, kind: live.kind } : undefined;
-        return (
-          <div
-            key={insight.id}
-            className="row insight-row clickable"
-            role="button"
-            tabIndex={0}
-            onClick={() => openDetail(insight.appKey, seed)}
-            onKeyDown={(event) => event.key === "Enter" && openDetail(insight.appKey, seed)}
-          >
-            <span className={`kind-dot ${insight.kind}`} />
-            <div className="row-main">
-              <span className="row-name">
-                {insight.kind === "heat" ? (
-                  detail(insight)
-                ) : (
-                  <>
-                    <strong>{insight.appName}</strong> {detail(insight)}
-                  </>
-                )}
-              </span>
-              <span className="row-sub faint" title={new Date(insight.atMs).toLocaleString(units.locale)}>
-                {subline(insight)}
-              </span>
-            </div>
-            {insight.repeatCount > 1 && <Pill tone="faint">×{insight.repeatCount}</Pill>}
-            <button
-              className="row-quit"
-              aria-label={t("action.dismiss")}
-              onClick={(event) => {
-                event.stopPropagation();
-                onDismiss(insight.id);
+    <>
+      <div className="rows insight-rows">
+        {shown.map((insight) => {
+          const live = snapshot?.apps.find((a) => a.key === insight.appKey) ?? null;
+          const seed = live ? { key: live.key, name: live.name, exePath: live.exePath, kind: live.kind } : undefined;
+          const appName = insight.appName.trim();
+          return (
+            <div
+              key={insight.id}
+              className="row insight-row clickable"
+              role="button"
+              tabIndex={0}
+              onClick={() => openDetail(insight.appKey, seed)}
+              onKeyDown={(event) => {
+                if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+                  event.preventDefault();
+                  openDetail(insight.appKey, seed);
+                }
               }}
             >
-              ×
-            </button>
-          </div>
-        );
-      })}
-    </div>
+              <span className={`kind-dot ${insight.kind}`} />
+              <div className="row-main">
+                <span className="row-name">
+                  {insight.kind === "heat" ? (
+                    detail(insight)
+                  ) : (
+                    <>
+                      {appName ? (
+                        <>
+                          <strong>{appName}</strong>{" "}
+                        </>
+                      ) : null}
+                      {detail(insight)}
+                    </>
+                  )}
+                </span>
+                <span className="row-sub faint" title={new Date(insight.atMs).toLocaleString(units.locale)}>
+                  {subline(insight)}
+                </span>
+              </div>
+              <div className="insight-actions">
+                {insight.repeatCount > 1 && (
+                  <Pill tone="faint" className="insight-repeat">
+                    ×{insight.repeatCount}
+                  </Pill>
+                )}
+                <button
+                  type="button"
+                  className="row-quit"
+                  aria-label={t("action.dismiss")}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onDismiss(insight.id);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {insights.length > INSIGHTS_SHOWN && (
+        <Button
+          variant="chip"
+          className="insight-more"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? t("overview.worthALookLess") : t("overview.worthALookMore", { count: insights.length })}
+        </Button>
+      )}
+    </>
   );
 }
 

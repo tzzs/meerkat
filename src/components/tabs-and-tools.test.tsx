@@ -6,6 +6,7 @@ import type {
   AppInfo,
   BluetoothDevice,
   DailyTotal,
+  Insight,
   Settings,
   Snapshot,
   StartupSnapshot,
@@ -41,6 +42,7 @@ const mockIpc = vi.hoisted(() => ({
   startupReveal: vi.fn(),
   appIcon: vi.fn(),
   insights: vi.fn(),
+  dismissInsight: vi.fn(),
   runaway: vi.fn(),
   storageMapScan: vi.fn(),
   storageMapCancel: vi.fn(),
@@ -1098,5 +1100,179 @@ describe("Tabs and Tools component integration", () => {
     expect(canvas.height).toBe(630);
     expect(fillRect).toHaveBeenCalledWith(0, 0, 1200, 630);
     expect(fillText).toHaveBeenCalledWith("Meerkat", 64, 128);
+  });
+});
+
+function makeInsight(overrides: Partial<Insight> = {}): Insight {
+  return {
+    id: "insight-1",
+    atMs: Date.now() - 60_000,
+    kind: "heavyDisk",
+    appKey: "c:\\games\\deltaforce.exe",
+    appName: "DeltaForce",
+    value: 60_300_000,
+    sustainedSeconds: 30,
+    repeatCount: 1,
+    dayKey: "2026-12-31",
+    resolved: false,
+    ...overrides,
+  };
+}
+
+describe("Worth a look (InsightRows)", () => {
+  it("keeps 3 direct children per .insight-row with .insight-actions containing repeat badge and dismiss button, and dismisses without triggering row detail", async () => {
+    mockIpc.insights.mockResolvedValue([
+      makeInsight({ id: "ins-repeat", appName: "DeltaForce", repeatCount: 6 }),
+      makeInsight({ id: "ins-single", appKey: "c:\\apps\\indexer.exe", appName: "Indexer", repeatCount: 1 }),
+    ]);
+
+    const { container } = renderWithProviders(
+      <>
+        <OverviewTab onOpenTab={() => {}} />
+        <DetailProbe />
+      </>,
+    );
+
+    await waitFor(() => expect(container.querySelectorAll(".insight-row")).toHaveLength(2));
+    const rows = Array.from(container.querySelectorAll<HTMLElement>(".insight-row"));
+
+    const [repeatRow, singleRow] = rows;
+    expect(repeatRow.children).toHaveLength(3);
+    expect(repeatRow.children[0].classList.contains("kind-dot")).toBe(true);
+    expect(repeatRow.children[1].classList.contains("row-main")).toBe(true);
+    const repeatActions = repeatRow.children[2] as HTMLElement;
+    expect(repeatActions.classList.contains("insight-actions")).toBe(true);
+
+    const badge = repeatActions.querySelector<HTMLElement>(".insight-repeat");
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent).toBe("×6");
+
+    const quitButton = repeatActions.querySelector<HTMLButtonElement>("button.row-quit");
+    expect(quitButton).not.toBeNull();
+    expect(quitButton?.getAttribute("type")).toBe("button");
+
+    expect(singleRow.children).toHaveLength(3);
+    const singleActions = singleRow.children[2] as HTMLElement;
+    expect(singleActions.classList.contains("insight-actions")).toBe(true);
+    expect(singleActions.querySelector(".insight-repeat")).toBeNull();
+    expect(singleActions.querySelector("button.row-quit")?.getAttribute("type")).toBe("button");
+
+    fireEvent.click(quitButton!);
+    expect(mockIpc.dismissInsight).toHaveBeenCalledTimes(1);
+    expect(mockIpc.dismissInsight).toHaveBeenCalledWith("ins-repeat");
+    expect(screen.getByTestId("detail-probe").textContent).toBe("|");
+    expect(container.querySelectorAll(".insight-row")).toHaveLength(1);
+  });
+
+  it("activates detail on direct Enter or Space (with preventDefault) on .insight-row and ignores nested button.row-quit keydown", async () => {
+    mockIpc.insights.mockResolvedValue([
+      makeInsight({
+        id: "ins-kbd-1",
+        appKey: "c:\\dev\\node.exe",
+        appName: "Node Dev Server",
+        repeatCount: 3,
+      }),
+      makeInsight({
+        id: "ins-kbd-2",
+        appKey: "c:\\apps\\other.exe",
+        appName: "Other App",
+        repeatCount: 1,
+      }),
+    ]);
+
+    const { container } = renderWithProviders(
+      <>
+        <OverviewTab onOpenTab={() => {}} />
+        <DetailProbe />
+      </>,
+    );
+
+    await waitFor(() => expect(container.querySelectorAll(".insight-row")).toHaveLength(2));
+    const rows = Array.from(container.querySelectorAll<HTMLElement>(".insight-row"));
+    const firstQuit = rows[0].querySelector<HTMLButtonElement>("button.row-quit")!;
+
+    fireEvent.keyDown(firstQuit, { key: "Enter" });
+    fireEvent.keyDown(firstQuit, { key: " " });
+    expect(screen.getByTestId("detail-probe").textContent).toBe("|");
+
+    const spaceAllowed = fireEvent.keyDown(rows[0], { key: " " });
+    expect(spaceAllowed).toBe(false);
+    expect(screen.getByTestId("detail-probe").textContent).toContain("c:\\dev\\node.exe");
+
+    fireEvent.keyDown(rows[1], { key: "Enter" });
+    expect(screen.getByTestId("detail-probe").textContent).toContain("c:\\apps\\other.exe");
+  });
+
+  it("renders empty or whitespace appName cleanly without an empty <strong> or stray leading space", async () => {
+    mockIpc.insights.mockResolvedValue([
+      makeInsight({ id: "ins-empty", kind: "highCpu", appKey: "pid:5764", appName: "", value: 25 }),
+      makeInsight({ id: "ins-blank", kind: "highCpu", appKey: "pid:5765", appName: "   ", value: 30 }),
+    ]);
+
+    const { container } = renderWithProviders(<OverviewTab onOpenTab={() => {}} />);
+
+    await waitFor(() => expect(container.querySelectorAll(".insight-row")).toHaveLength(2));
+    const rows = Array.from(container.querySelectorAll<HTMLElement>(".insight-row"));
+
+    for (const row of rows) {
+      const nameEl = row.querySelector<HTMLElement>(".row-name");
+      expect(nameEl).not.toBeNull();
+      expect(nameEl?.querySelector("strong")).toBeNull();
+      const text = nameEl?.textContent ?? "";
+      expect(text).toBe(text.trimStart());
+      expect(text.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("progressively discloses insights beyond 12 while keeping total count in header pill and hiding toggle at <= 12", async () => {
+    const makeBatch = (count: number, resolvedCount = 0) => [
+      ...Array.from({ length: count }, (_, i) =>
+        makeInsight({
+          id: `ins-${i}`,
+          appKey: `c:\\apps\\app-${i}.exe`,
+          appName: `App ${i}`,
+          repeatCount: i % 2 === 0 ? 4 : 1,
+        }),
+      ),
+      ...Array.from({ length: resolvedCount }, (_, i) =>
+        makeInsight({
+          id: `ins-resolved-${i}`,
+          appKey: `c:\\apps\\resolved-${i}.exe`,
+          appName: `Resolved ${i}`,
+          resolved: true,
+        }),
+      ),
+    ];
+
+    mockIpc.insights.mockResolvedValue(makeBatch(12));
+    const smallView = renderWithProviders(<OverviewTab onOpenTab={() => {}} />);
+
+    await waitFor(() => expect(smallView.container.querySelectorAll(".insight-row")).toHaveLength(12));
+    const smallCard = screen.getByRole("heading", { name: "Worth a look" }).closest("section")!;
+    expect(within(smallCard).getByText("12")).toBeTruthy();
+    expect(smallCard.querySelector(".insight-more")).toBeNull();
+    smallView.unmount();
+
+    mockIpc.insights.mockResolvedValue(makeBatch(15, 2));
+    const largeView = renderWithProviders(<OverviewTab onOpenTab={() => {}} />);
+
+    await waitFor(() => expect(largeView.container.querySelectorAll(".insight-row")).toHaveLength(12));
+    const largeCard = screen.getByRole("heading", { name: "Worth a look" }).closest("section")!;
+    expect(within(largeCard).getByText("15")).toBeTruthy();
+
+    const toggle = largeCard.querySelector<HTMLButtonElement>("button.insight-more")!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toBe("Show all 15");
+
+    fireEvent.click(toggle);
+    expect(largeView.container.querySelectorAll(".insight-row")).toHaveLength(15);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe("Show fewer");
+
+    fireEvent.click(toggle);
+    expect(largeView.container.querySelectorAll(".insight-row")).toHaveLength(12);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toBe("Show all 15");
   });
 });

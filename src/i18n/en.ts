@@ -404,6 +404,8 @@ const en = {
   "alert.lastSeen": "last seen {when}",
   "alert.busiest": "busiest app: {name}",
   "overview.worthALookEmpty": "Nothing has misbehaved lately.",
+  "overview.worthALookMore": "Show all {count}",
+  "overview.worthALookLess": "Show fewer",
   "overview.runawayHelp": "Dev runtimes that look stuck: a core pinned for minutes, a server whose project folder is gone, or memory still climbing. It only names them; stopping one stays in its detail.",
   "overview.runawayEmpty": "No dev process looks stuck.",
   "runaway.cpuSustained": "pinned a core for {duration}",
