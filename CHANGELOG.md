@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/tzzs/meerkat/compare/meerkat-v0.5.0...meerkat-v0.5.1) (2026-12-31)
+
+
+### Features
+
+* upgrade Memory and CPU distribution treemaps to WizTree-style aspect-aware tiling with largest single app pinned at top-left, category colors, single-click tail expansion, and a live hover inspector ([835b75f](https://github.com/tzzs/meerkat/commit/835b75f))
+
 ## [0.5.0](https://github.com/tzzs/meerkat/compare/meerkat-v0.4.1...meerkat-v0.5.0) (2026-12-31)
 
 
